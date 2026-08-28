@@ -2,7 +2,7 @@
   "name": "local-model-advisor",
   "displayName": "Local Model Advisor",
   "description": "Scan your CPU, RAM and GPU — get ranked local AI models (GGUF) that actually fit your machine, with one-click Ollama run commands.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "vihaan-raut",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -45,7 +45,25 @@
         "command": "local-model-advisor.setHuggingFaceToken",
         "title": "Local Model Advisor: Set Hugging Face Token"
       }
-    ]
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "localModelAdvisor",
+          "title": "Local Model Advisor",
+          "icon": "media/sidebar-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "localModelAdvisor": [
+        {
+          "id": "localModelAdvisor.advisorView",
+          "name": "Recommendations",
+          "type": "webview"
+        }
+      ]
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run package",

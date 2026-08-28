@@ -8,6 +8,8 @@ export interface HardwareInfo {
 	vramGB: number;
 }
 
+export type ModelProvider = 'huggingface' | 'gpt4all';
+
 export interface ModelRecommendation {
 	name: string;
 	modelId: string;
@@ -17,6 +19,12 @@ export interface ModelRecommendation {
 	downloads: number;
 	likes: number;
 	hfUrl: string;
+	/** Which catalog the row came from. */
+	provider: ModelProvider;
+	/** Origin org, resolved from HF lineage by `taxonomy.ts` — `'Unknown'` rather than guessed. */
+	company: string;
+	/** Model line label, e.g. `Qwen3`, `Meta-Llama-3.1`. */
+	family: string;
 }
 
 export interface ScoredModel extends ModelRecommendation {
@@ -37,6 +45,9 @@ export type ExtensionToWebview =
 	| { type: 'error'; message: string };
 
 export type WebviewToExtension =
-	| { type: 'rescan' }
+	/** Posted once the webview script has loaded. A view resolves lazily, so the host can otherwise
+	 *  post results into a webview that does not exist yet; on `ready` the host replays them. */
+	| { type: 'ready' }
+	| { type: 'scan' }
 	| { type: 'openExternal'; url: string }
 	| { type: 'copy'; text: string };

@@ -1,30 +1,46 @@
 import * as vscode from 'vscode';
 import { scanHardware } from './hardware';
 import { getRecommendations } from './models/fetch';
-import { AdvisorPanel } from './panel';
 import { getHfToken, promptAndStoreHfToken } from './secrets';
 import { isAllowedCopyText, isAllowedExternalUrl } from './validate';
+import { AdvisorViewProvider } from './view';
 import type { WebviewToExtension } from './models/types';
 
 export function activate(context: vscode.ExtensionContext) {
-	const scanCommand = vscode.commands.registerCommand('local-model-advisor.scanHardware', () => {
-		const panel = AdvisorPanel.show(context.extensionUri, (m) => handleWebviewMessage(context, m));
-		void runScan(context, panel);
+	const provider = new AdvisorViewProvider(
+		context.extensionUri,
+		(m) => handleWebviewMessage(context, provider, m)
+	);
+
+	const viewRegistration = vscode.window.registerWebviewViewProvider(
+		AdvisorViewProvider.viewType,
+		provider,
+		// Keeps the DOM alive while the sidebar is collapsed; the `ready` handshake and the
+		// replay-on-visible in `ViewLifecycle` cover the cases where VS Code reloads it anyway.
+		{ webviewOptions: { retainContextWhenHidden: true } }
+	);
+
+	const scanCommand = vscode.commands.registerCommand('local-model-advisor.scanHardware', async () => {
+		// `.focus` is auto-registered for contributed views and resolves the view if it is not open yet.
+		await vscode.commands.executeCommand(`${AdvisorViewProvider.viewType}.focus`);
+		await runScan(context, provider);
 	});
 
 	const tokenCommand = vscode.commands.registerCommand('local-model-advisor.setHuggingFaceToken', () =>
 		promptAndStoreHfToken(context)
 	);
 
-	context.subscriptions.push(scanCommand, tokenCommand);
+	context.subscriptions.push(viewRegistration, scanCommand, tokenCommand);
 }
 
-function handleWebviewMessage(context: vscode.ExtensionContext, message: WebviewToExtension): void {
+function handleWebviewMessage(
+	context: vscode.ExtensionContext,
+	provider: AdvisorViewProvider,
+	message: WebviewToExtension
+): void {
 	switch (message.type) {
-		case 'rescan':
-			if (AdvisorPanel.current) {
-				void runScan(context, AdvisorPanel.current);
-			}
+		case 'scan':
+			void runScan(context, provider);
 			break;
 		case 'openExternal':
 			if (!isAllowedExternalUrl(message.url)) {
@@ -42,23 +58,26 @@ function handleWebviewMessage(context: vscode.ExtensionContext, message: Webview
 				vscode.window.showInformationMessage('Command copied — paste it in your terminal.')
 			);
 			break;
+		case 'ready':
+			// Handled inside the view provider — it is a lifecycle signal, not a user action.
+			break;
 	}
 }
 
-async function runScan(context: vscode.ExtensionContext, panel: AdvisorPanel): Promise<void> {
-	const generation = panel.beginScan();
-	panel.post({ type: 'scanning' });
+async function runScan(context: vscode.ExtensionContext, provider: AdvisorViewProvider): Promise<void> {
+	const generation = provider.beginScan();
+	provider.post({ type: 'scanning' });
 	try {
 		const hardware = await scanHardware();
-		if (!panel.isCurrentScan(generation)) { return; }
-		panel.post({ type: 'hardware', hardware });
+		if (!provider.isCurrentScan(generation)) { return; }
+		provider.post({ type: 'hardware', hardware });
 		const token = await getHfToken(context);
 		const { models, source, reason } = await getRecommendations(hardware, { token });
-		if (!panel.isCurrentScan(generation)) { return; }
-		panel.post({ type: 'models', models, source, reason });
+		if (!provider.isCurrentScan(generation)) { return; }
+		provider.post({ type: 'models', models, source, reason });
 	} catch (err) {
-		if (!panel.isCurrentScan(generation)) { return; }
-		panel.post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+		if (!provider.isCurrentScan(generation)) { return; }
+		provider.post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
 	}
 }
 

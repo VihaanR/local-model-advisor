@@ -1,5 +1,25 @@
 # Change Log
 
+## 0.2.0 — Sidebar, pagination and sorting
+
+- **Moved to the sidebar.** The advisor now lives in its own activity-bar view
+  instead of an editor tab, and opens idle — nothing runs until SCAN is clicked.
+  Re-opening replays the last results rather than re-scanning. The editor-tab
+  panel is removed.
+- **Every fitting model, paginated.** The 12-result cap is gone; results are
+  paged 25 at a time with a numbered pager. The Hugging Face query now fetches
+  500 rows (~318 usable after filtering), capped at 200 results.
+- **Sorting** — 9 orderings: Recommended, Params ↓/↑, Most downloaded, Size ↑,
+  Name A–Z, Source site, Company of origin, Model family. Sorting is
+  client-side and instant. Every ordering breaks ties on fit score, so the
+  best-fitting model still leads each group.
+- **Company and family** are resolved from each model's Hugging Face
+  `base_model:` lineage rather than the repository owner (usually a
+  re-packager). An unrecognised org shows its real slug; an unresolvable one
+  shows `Unknown` — never a guess.
+- Narrow-first layout that works at a ~300px sidebar width and expands when the
+  view is dragged wider.
+
 ## 0.1.0 — Initial release
 
 - Hardware scan (CPU, RAM, GPU/VRAM) via systeminformation

@@ -1,7 +1,10 @@
+import { PAGE_SIZE } from '../models/constants';
+import { SORT_KEYS, SORT_LABELS, sortModels, type SortKey } from '../models/sort';
 import type {
-	ExtensionToWebview, FitTier, ScoredModel, WebviewToExtension,
+	ExtensionToWebview, FitTier, ModelProvider, ScoredModel, WebviewToExtension,
 } from '../models/types';
-import { reduce, initialState, fallbackBannerText, type WebviewState } from './state';
+import { ELLIPSIS, pageCount, pageItems, pageNumbers } from './paginate';
+import { applyUiAction, reduce, initialState, fallbackBannerText, type UiAction, type WebviewState } from './state';
 
 declare function acquireVsCodeApi(): { postMessage(msg: WebviewToExtension): void };
 const vscode = acquireVsCodeApi();
@@ -9,17 +12,28 @@ const vscode = acquireVsCodeApi();
 const app = document.getElementById('app') as HTMLElement;
 
 let state: WebviewState = initialState;
-let filter: FitTier | 'all' = 'all';
 
 const TIER_LABEL: Record<FitTier, string> = { gpu: 'GPU TURBO', hybrid: 'HYBRID', cpu: 'CPU OK', none: '—' };
+const PROVIDER_LABEL: Record<ModelProvider, string> = { huggingface: 'Hugging Face', gpt4all: 'GPT4All' };
+/** 25 rows × 45ms would be a 1.1s entrance — the stagger stops paying for itself well before that. */
+const MAX_STAGGERED_ROWS = 12;
 
 window.addEventListener('message', (event: MessageEvent<ExtensionToWebview>) => {
 	state = reduce(state, event.data);
 	render();
 });
 
+/** Local interaction: no host round trip, so sorting and paging are instant. */
+function dispatch(action: UiAction): void {
+	state = applyUiAction(state, action);
+	render();
+}
+
 function render(): void {
 	switch (state.status) {
+		case 'idle':
+			renderIdle();
+			break;
 		case 'loading':
 			renderLoading();
 			break;
@@ -70,20 +84,28 @@ function hardwareGrid(): HTMLElement {
 	return grid;
 }
 
+/** The first thing a user sees when they open the sidebar. Nothing runs until they ask for it. */
+function renderIdle(): void {
+	app.replaceChildren(header());
+	app.append(el('div', 'idle-blurb',
+		'Scan this machine to see which local GGUF models its CPU, RAM and GPU can actually run.'));
+	app.append(scanButton('Scan'));
+}
+
 function renderLoading(): void {
 	app.replaceChildren(header());
 	if (state.hardware) { app.append(hardwareGrid()); }
 	const wrap = el('div', 'radar-wrap');
 	wrap.append(el('div', 'radar'), el('div', 'radar-label', state.hardware ? 'Querying model index' : 'Scanning hardware'));
 	app.append(wrap);
-	app.append(rescanButton(state.scanning));
+	app.append(scanButton('Rescan'));
 }
 
 function renderError(): void {
 	app.replaceChildren(header());
 	if (state.hardware) { app.append(hardwareGrid()); }
 	app.append(el('div', 'error-box', `SIGNAL LOST — ${state.errorMessage}`));
-	app.append(rescanButton(state.scanning));
+	app.append(scanButton('Rescan'));
 }
 
 function renderResults(): void {
@@ -94,65 +116,140 @@ function renderResults(): void {
 		app.append(el('div', 'banner', fallbackBannerText(state.reason)));
 	}
 
+	app.append(filterChips());
+	app.append(sortSelect());
+
+	// Sorting is client-side: the host already sent every fitting model, so reordering is a
+	// re-render, not a re-scan.
+	const visible = sortModels(
+		state.models.filter((m: ScoredModel) => state.filter === 'all' || m.tier === state.filter),
+		state.sort,
+	);
+	const totalPages = pageCount(visible.length, PAGE_SIZE);
+	const page = Math.min(state.page, Math.max(1, totalPages));
+	const rows = pageItems(visible, page, PAGE_SIZE);
+	const firstRank = (page - 1) * PAGE_SIZE;
+
+	const list = el('div', 'model-list');
+	rows.forEach((m, i) => { list.append(modelRow(m, firstRank + i, i)); });
+	if (rows.length === 0) {
+		list.append(el('div', 'banner', 'No models in this tier for your hardware'));
+	}
+	app.append(list);
+
+	if (visible.length > 0) {
+		app.append(el('div', 'list-meta',
+			`Showing ${firstRank + 1}–${firstRank + rows.length} of ${visible.length}`));
+	}
+	app.append(pager(page, totalPages));
+
+	app.append(el('div', 'footnote',
+		'Sizes assume Q4 quantization (~0.6 GB per billion params). GPU TURBO = fully fits in VRAM. ' +
+		'HYBRID = partial GPU offload. CPU OK = fits in system RAM. Detected VRAM can be inaccurate on some Windows drivers.'));
+	app.append(scanButton('Rescan'));
+}
+
+function filterChips(): HTMLElement {
 	const chips = el('div', 'chips');
 	chips.setAttribute('role', 'group');
 	chips.setAttribute('aria-label', 'Filter models by hardware fit');
 	const options: (FitTier | 'all')[] = ['all', 'gpu', 'hybrid', 'cpu'];
 	for (const opt of options) {
-		const chip = el('button', `chip${filter === opt ? ' active' : ''}`, opt === 'all' ? 'All' : TIER_LABEL[opt]);
+		const active = state.filter === opt;
+		const chip = el('button', `chip${active ? ' active' : ''}`, opt === 'all' ? 'All' : TIER_LABEL[opt]);
 		// The active chip is styled, not just selected — screen readers need it stated explicitly.
-		chip.setAttribute('aria-pressed', String(filter === opt));
-		chip.addEventListener('click', () => { filter = opt; renderResults(); });
+		chip.setAttribute('aria-pressed', String(active));
+		chip.addEventListener('click', () => dispatch({ type: 'setFilter', filter: opt }));
 		chips.append(chip);
 	}
-	app.append(chips);
-
-	const visible = state.models.filter((m: ScoredModel) => filter === 'all' || m.tier === filter);
-	const list = el('div', 'model-list');
-	visible.forEach((m, i) => {
-		const row = el('div', `model-row tier-${m.tier}`);
-		row.style.animationDelay = `${i * 45}ms`;
-
-		row.append(el('div', 'rank', String(i + 1).padStart(2, '0')));
-
-		const mid = el('div');
-		const name = el('button', 'model-name', m.name);
-		name.title = `Open ${m.modelId} on Hugging Face`;
-		name.addEventListener('click', () => vscode.postMessage({ type: 'openExternal', url: m.hfUrl }));
-		mid.append(name);
-		mid.append(el('div', 'model-meta',
-			`${m.paramsB}B params · ~${m.estimatedSizeGB} GB @ Q4 · needs ${m.minRamGB} GB · ${m.downloads.toLocaleString()} downloads`));
-		row.append(mid);
-
-		const actions = el('div', 'row-actions');
-		actions.append(el('span', `badge tier-${m.tier}`, TIER_LABEL[m.tier]));
-		const copy = el('button', 'copy-btn', '⧉ ollama run');
-		copy.title = `Copy: ollama run hf.co/${m.modelId}`;
-		// Visible label is "⧉ ollama run" for every row — without this each button is
-		// indistinguishable to a screen reader.
-		copy.setAttribute('aria-label', `Copy ollama run command for ${m.modelId}`);
-		copy.addEventListener('click', () => vscode.postMessage({ type: 'copy', text: `ollama run hf.co/${m.modelId}` }));
-		actions.append(copy);
-		row.append(actions);
-
-		list.append(row);
-	});
-	if (visible.length === 0) {
-		list.append(el('div', 'banner', 'No models in this tier for your hardware'));
-	}
-	app.append(list);
-
-	app.append(el('div', 'footnote',
-		'Sizes assume Q4 quantization (~0.6 GB per billion params). GPU TURBO = fully fits in VRAM. ' +
-		'HYBRID = partial GPU offload. CPU OK = fits in system RAM. Detected VRAM can be inaccurate on some Windows drivers.'));
-	app.append(rescanButton(state.scanning));
+	return chips;
 }
 
-function rescanButton(disabled: boolean): HTMLElement {
-	const btn = el('button', 'scan-btn', disabled ? 'Scanning…' : 'Rescan');
+function sortSelect(): HTMLElement {
+	const select = el('select', 'sort-select');
+	select.setAttribute('aria-label', 'Sort models');
+	for (const key of SORT_KEYS) {
+		const option = el('option', undefined, SORT_LABELS[key]);
+		option.value = key;
+		select.append(option);
+	}
+	select.value = state.sort;
+	select.addEventListener('change', () => dispatch({ type: 'setSort', sort: select.value as SortKey }));
+	return select;
+}
+
+function modelRow(m: ScoredModel, rank: number, indexOnPage: number): HTMLElement {
+	const row = el('div', `model-row tier-${m.tier}`);
+	row.style.animationDelay = `${Math.min(indexOnPage, MAX_STAGGERED_ROWS) * 45}ms`;
+
+	row.append(el('div', 'rank', String(rank + 1).padStart(2, '0')));
+
+	const main = el('div', 'model-main');
+	const name = el('button', 'model-name', m.name);
+	name.title = `Open ${m.modelId} on Hugging Face`;
+	name.addEventListener('click', () => vscode.postMessage({ type: 'openExternal', url: m.hfUrl }));
+	main.append(name);
+	main.append(el('div', 'model-meta',
+		`${m.paramsB}B params · ~${m.estimatedSizeGB} GB @ Q4 · needs ${m.minRamGB} GB`));
+	main.append(el('div', 'model-meta',
+		`${m.family} · ${m.company} · ${PROVIDER_LABEL[m.provider]} · ${m.downloads.toLocaleString()} downloads`));
+	row.append(main);
+
+	const actions = el('div', 'row-actions');
+	actions.append(el('span', `badge tier-${m.tier}`, TIER_LABEL[m.tier]));
+	const copy = el('button', 'copy-btn', '⧉ ollama run');
+	copy.title = `Copy: ollama run hf.co/${m.modelId}`;
+	// Visible label is "⧉ ollama run" for every row — without this each button is
+	// indistinguishable to a screen reader.
+	copy.setAttribute('aria-label', `Copy ollama run command for ${m.modelId}`);
+	copy.addEventListener('click', () => vscode.postMessage({ type: 'copy', text: `ollama run hf.co/${m.modelId}` }));
+	actions.append(copy);
+	row.append(actions);
+
+	return row;
+}
+
+function pager(current: number, total: number): HTMLElement {
+	const nav = el('nav', 'pager');
+	nav.setAttribute('aria-label', 'Result pages');
+	if (total <= 1) {
+		return nav;
+	}
+
+	nav.append(stepButton('‹', 'Previous page', current - 1, current <= 1));
+	for (const entry of pageNumbers(current, total)) {
+		if (entry === ELLIPSIS) {
+			nav.append(el('span', 'pager-gap', ELLIPSIS));
+			continue;
+		}
+		const btn = el('button', `pager-btn${entry === current ? ' active' : ''}`, String(entry));
+		btn.setAttribute('aria-label', `Page ${entry}`);
+		if (entry === current) {
+			btn.setAttribute('aria-current', 'page');
+		}
+		btn.addEventListener('click', () => dispatch({ type: 'setPage', page: entry }));
+		nav.append(btn);
+	}
+	nav.append(stepButton('›', 'Next page', current + 1, current >= total));
+	return nav;
+}
+
+function stepButton(glyph: string, label: string, target: number, disabled: boolean): HTMLElement {
+	const btn = el('button', 'pager-btn pager-step', glyph);
+	btn.setAttribute('aria-label', label);
 	btn.disabled = disabled;
-	btn.addEventListener('click', () => vscode.postMessage({ type: 'rescan' }));
+	btn.addEventListener('click', () => dispatch({ type: 'setPage', page: target }));
+	return btn;
+}
+
+function scanButton(label: string): HTMLElement {
+	const btn = el('button', 'scan-btn', state.scanning ? 'Scanning…' : label);
+	btn.disabled = state.scanning;
+	btn.addEventListener('click', () => vscode.postMessage({ type: 'scan' }));
 	return btn;
 }
 
 render();
+// A view resolves lazily, so the host may have finished a scan before this script ran. Announcing
+// readiness lets it replay whatever we missed.
+vscode.postMessage({ type: 'ready' });

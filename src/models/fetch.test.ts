@@ -41,6 +41,26 @@ describe('fetchLiveModels', () => {
 		const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>;
 		expect(headers.Authorization).toBeUndefined();
 	});
+	it('requests enough rows to fill more than one page of results', async () => {
+		const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+		vi.stubGlobal('fetch', fetchMock);
+		await fetchLiveModels();
+		expect(fetchMock.mock.calls[0][0] as string).toContain('limit=500');
+	});
+	it('tags every row with its provider and resolves company/family from the base_model lineage', async () => {
+		// `tags` only exists at fetch time, so this is the one place lineage can be resolved.
+		const fetchMock = vi.fn().mockResolvedValue({
+			ok: true,
+			json: async () => [{
+				modelId: 'bartowski/gemma-2-9b-it-GGUF',
+				downloads: 100, likes: 5,
+				tags: ['gguf', 'base_model:google/gemma-2-9b-it'],
+			}],
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		const out = await fetchLiveModels();
+		expect(out[0]).toMatchObject({ provider: 'huggingface', company: 'Google', family: 'gemma-2' });
+	});
 	it('de-duplicates re-packaged models, keeping the highest-download variant', async () => {
 		const fetchMock = vi.fn().mockResolvedValue({
 			ok: true,
@@ -87,12 +107,20 @@ describe('loadFallbackCatalog', () => {
 	it('keeps every bundled row — the shipped catalog is well-formed', () => {
 		expect(loadFallbackCatalog()).toHaveLength(rawCatalog.length);
 	});
+	it('marks every bundled row as a huggingface row and carries its curated company/family', () => {
+		const cat = loadFallbackCatalog();
+		expect(cat.every((m) => m.provider === 'huggingface')).toBe(true);
+		expect(cat.every((m) => m.company.length > 0 && m.family.length > 0)).toBe(true);
+		// Curated, not derived: these rows are repackager-owned and carry no tags to follow.
+		expect(cat.find((m) => m.modelId === 'bartowski/gemma-2-9b-it-GGUF')?.company).toBe('Google');
+	});
 });
 
 describe('isModelRecommendation', () => {
 	const valid = {
 		name: 'm', modelId: 'a/m', paramsB: 7, estimatedSizeGB: 4.2, minRamGB: 9,
 		downloads: 10, likes: 1, hfUrl: 'https://huggingface.co/a/m',
+		company: 'Acme', family: 'Acme-1',
 	};
 	it('accepts a fully-formed row', () => {
 		expect(isModelRecommendation(valid)).toBe(true);
@@ -104,6 +132,14 @@ describe('isModelRecommendation', () => {
 		const { minRamGB, ...missing } = valid;
 		void minRamGB;
 		expect(isModelRecommendation(missing)).toBe(false);
+	});
+	it('rejects a row missing the curated company/family the catalog now has to carry', () => {
+		const { company, ...noCompany } = valid;
+		void company;
+		expect(isModelRecommendation(noCompany)).toBe(false);
+		const { family, ...noFamily } = valid;
+		void family;
+		expect(isModelRecommendation(noFamily)).toBe(false);
 	});
 	it('rejects a NaN numeric field', () => {
 		expect(isModelRecommendation({ ...valid, paramsB: Number.NaN })).toBe(false);

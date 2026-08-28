@@ -4,7 +4,7 @@ import type { ModelRecommendation } from './types';
 
 const rec = (name: string, downloads: number): ModelRecommendation => ({
 	name, modelId: `pub/${name}`, paramsB: 7, estimatedSizeGB: 4.2, minRamGB: 9, downloads, likes: 0,
-	hfUrl: `https://huggingface.co/pub/${name}`,
+	hfUrl: `https://huggingface.co/pub/${name}`, provider: 'huggingface', company: 'Pub', family: name,
 });
 
 describe('dedupeByName', () => {

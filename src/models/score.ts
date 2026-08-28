@@ -1,7 +1,5 @@
 import type { FitTier, HardwareInfo, ModelRecommendation, ScoredModel } from './types';
-import { CTX_HEADROOM_GB, CPU_OVERHEAD_GB, OS_RESERVE_FRACTION } from './constants';
-
-const MAX_RESULTS = 12;
+import { CTX_HEADROOM_GB, CPU_OVERHEAD_GB, MAX_RESULTS, OS_RESERVE_FRACTION } from './constants';
 
 const TIER_WEIGHT: Record<FitTier, number> = { gpu: 3000, hybrid: 2000, cpu: 1000, none: 0 };
 

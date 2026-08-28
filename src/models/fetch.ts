@@ -5,17 +5,22 @@ import { HttpError, classifyFetchError } from './errors';
 import { estimateSizeGB, parseParamCount } from './estimate';
 import { fetchGpt4AllModels } from './gpt4all';
 import { scoreModels } from './score';
+import { resolveOrigin } from './taxonomy';
 import type { CatalogSource, FetchFailureReason, HardwareInfo, ModelRecommendation, ScoredModel } from './types';
 
 export { HttpError, classifyFetchError };
 
-const HF_ENDPOINT = 'https://huggingface.co/api/models?filter=gguf&pipeline_tag=text-generation&sort=downloads&limit=100';
+// limit=500 measured against the live endpoint: ~318 usable models after filtering and de-duplication,
+// ~400ms, 0.26 MB — flat latency versus limit=100, and rank 500+ is obscure repackagings anyway.
+const HF_ENDPOINT = 'https://huggingface.co/api/models?filter=gguf&pipeline_tag=text-generation&sort=downloads&limit=500';
 
 interface HfRow {
 	modelId?: string;
 	id?: string;
 	downloads?: number;
 	likes?: number;
+	/** Already present in the default listing response — resolving lineage costs no extra request. */
+	tags?: string[];
 }
 
 export async function fetchLiveModels(
@@ -44,6 +49,9 @@ export async function fetchLiveModels(
 			continue;
 		}
 		const sizeGB = estimateSizeGB(paramsB);
+		// Origin is resolved here and nowhere else: `tags` exists only at fetch time, so deferring
+		// this to the scorer or the UI would throw the lineage signal away.
+		const { company, family } = resolveOrigin({ modelId, tags: row.tags });
 		out.push({
 			name: modelId.split('/').pop() ?? modelId,
 			modelId,
@@ -53,6 +61,9 @@ export async function fetchLiveModels(
 			downloads: row.downloads ?? 0,
 			likes: row.likes ?? 0,
 			hfUrl: `https://huggingface.co/${modelId}`,
+			provider: 'huggingface',
+			company,
+			family,
 		});
 	}
 
@@ -60,14 +71,21 @@ export async function fetchLiveModels(
 }
 
 const NUMERIC_FIELDS = ['paramsB', 'estimatedSizeGB', 'minRamGB', 'downloads', 'likes'] as const;
-const STRING_FIELDS = ['name', 'modelId', 'hfUrl'] as const;
+const STRING_FIELDS = ['name', 'modelId', 'hfUrl', 'company', 'family'] as const;
+
+/**
+ * A bundled row carries everything but `provider`, which the loader supplies — every catalog entry
+ * is a `huggingface.co` URL. `company`/`family` are hand-curated there: the entries are mostly
+ * repackager-owned with no tags, so lineage cannot be resolved for them.
+ */
+export type CatalogRow = Omit<ModelRecommendation, 'provider'>;
 
 /**
  * Runtime shape check for a catalog row. `import catalog from './catalog.json'` is typed by
  * inference, so a hand-edit that drops or mistypes a field type-checks fine and only surfaces
  * as `NaN` in the UI — this is the guard that catches it instead.
  */
-export function isModelRecommendation(value: unknown): value is ModelRecommendation {
+export function isModelRecommendation(value: unknown): value is CatalogRow {
 	if (typeof value !== 'object' || value === null) {
 		return false;
 	}
@@ -77,7 +95,9 @@ export function isModelRecommendation(value: unknown): value is ModelRecommendat
 }
 
 export function loadFallbackCatalog(): ModelRecommendation[] {
-	return (catalog as unknown[]).filter(isModelRecommendation);
+	return (catalog as unknown[])
+		.filter(isModelRecommendation)
+		.map((row) => ({ ...row, provider: 'huggingface' as const }));
 }
 
 export async function getRecommendations(

@@ -4,5 +4,5 @@
 		"lib": ["ES2022", "DOM"],
 		"noEmit": true
 	},
-	"include": ["src/webview", "src/models/types.ts"]
+	"include": ["src/webview", "src/models/types.ts", "src/models/sort.ts", "src/models/constants.ts"]
 }

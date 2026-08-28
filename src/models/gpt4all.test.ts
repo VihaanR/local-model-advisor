@@ -23,7 +23,25 @@ describe('fetchGpt4AllModels', () => {
 			paramsB: 8,
 			estimatedSizeGB: 4.1,
 			hfUrl: 'https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF',
+			provider: 'gpt4all',
+			company: 'Alibaba',
+			family: 'Qwen2.5-Coder',
 		});
+	});
+	it('reports Unknown rather than crediting a repackager, since this catalog has no tags to follow', async () => {
+		const fetchMock = vi.fn().mockResolvedValue({
+			ok: true,
+			json: async () => [{
+				name: 'Repacked',
+				url: 'https://huggingface.co/TheBloke/Repacked-7B-GGUF/resolve/main/r.gguf',
+				filesize: '4000000000',
+				parameters: '7 billion',
+			}],
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		const out = await fetchGpt4AllModels();
+		expect(out[0].company).toBe('Unknown');
+		expect(out[0].family).toBe('Repacked');
 	});
 	it('parses decimal and million-scale parameter counts', async () => {
 		const fetchMock = vi.fn().mockResolvedValue({

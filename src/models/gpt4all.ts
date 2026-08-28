@@ -1,5 +1,6 @@
 import { CPU_OVERHEAD_GB, OS_RESERVE_FRACTION, TIMEOUT_MS } from './constants';
 import { HttpError } from './errors';
+import { resolveOrigin } from './taxonomy';
 import type { ModelRecommendation } from './types';
 
 const GPT4ALL_ENDPOINT = 'https://gpt4all.io/models/models3.json';
@@ -44,6 +45,9 @@ export async function fetchGpt4AllModels(
 			continue;
 		}
 		const estimatedSizeGB = Math.round((filesizeBytes / 1024 ** 3) * 10) / 10;
+		// No tags in this catalog, so lineage stops at the owner in the HF resolve URL — a
+		// repackager owner therefore reports `Unknown` rather than being credited with the model.
+		const { company, family } = resolveOrigin({ modelId });
 		out.push({
 			name: row.name ?? modelId.split('/').pop() ?? modelId,
 			modelId,
@@ -53,6 +57,9 @@ export async function fetchGpt4AllModels(
 			downloads: 0,
 			likes: 0,
 			hfUrl: `https://huggingface.co/${modelId}`,
+			provider: 'gpt4all',
+			company,
+			family,
 		});
 	}
 	return out;

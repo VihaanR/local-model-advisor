@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { MAX_RESULTS } from './constants';
 import { classifyFit, scoreModels } from './score';
 import type { HardwareInfo, ModelRecommendation } from './types';
 
@@ -9,6 +10,7 @@ const rig = (ramGB: number, vramGB: number): HardwareInfo => ({
 const model = (id: string, sizeGB: number, downloads: number): ModelRecommendation => ({
 	name: id, modelId: `test/${id}`, paramsB: sizeGB / 0.6, estimatedSizeGB: sizeGB,
 	minRamGB: Math.ceil(sizeGB + 2), downloads, likes: 0, hfUrl: `https://huggingface.co/test/${id}`,
+	provider: 'huggingface', company: 'Test Co', family: 'Test',
 });
 
 describe('classifyFit', () => {
@@ -32,11 +34,18 @@ describe('scoreModels', () => {
 		const out = scoreModels([model('big-cpu', 15, 9_000_000), model('small-gpu', 5, 1_000)], hw);
 		expect(out[0].name).toBe('small-gpu');
 	});
-	it('drops none-tier models and caps at 12 results', () => {
+	it('drops none-tier models and caps the list at MAX_RESULTS', () => {
 		const hw = rig(8, 0);
-		const many = Array.from({ length: 20 }, (_, i) => model(`m${i}`, 2, i));
+		const many = Array.from({ length: MAX_RESULTS + 8 }, (_, i) => model(`m${i}`, 2, i));
 		const out = scoreModels([...many, model('whale', 40, 999)], hw);
-		expect(out).toHaveLength(12);
+		expect(out).toHaveLength(MAX_RESULTS);
 		expect(out.some((m) => m.name === 'whale')).toBe(false);
+	});
+	it('returns every fitting model when the pool is smaller than the cap', () => {
+		// The old MAX_RESULTS = 12 sliced a ~68-model pool down to 12 with no way to see the rest;
+		// the cap is now a render-cost rail, not an editorial cut.
+		const hw = rig(8, 0);
+		const many = Array.from({ length: 40 }, (_, i) => model(`m${i}`, 2, i));
+		expect(scoreModels(many, hw)).toHaveLength(40);
 	});
 });
