@@ -1,5 +1,7 @@
+import { PAGE_SIZE } from '../models/constants';
 import type { SortKey } from '../models/sort';
 import type { CatalogSource, ExtensionToWebview, FetchFailureReason, FitTier, HardwareInfo, ScoredModel } from '../models/types';
+import { pageCount } from './paginate';
 
 /** `idle` is the state the sidebar opens in — nothing runs until SCAN is clicked. */
 export type ViewStatus = 'idle' | 'loading' | 'results' | 'error';
@@ -39,14 +41,20 @@ export type UiAction =
 export function reduce(state: WebviewState, message: ExtensionToWebview): WebviewState {
 	switch (message.type) {
 		case 'scanning':
-			return { ...state, status: 'loading', scanning: true };
+			// A scan *starting* is the one honest "new results incoming" signal, so the page reset
+			// belongs here. `models` cannot do it — see below.
+			return { ...state, status: 'loading', scanning: true, page: 1 };
 		case 'hardware':
 			return { ...state, status: 'loading', hardware: message.hardware, scanning: true };
 		case 'models':
-			// A fresh result set invalidates the current page — page 7 of the old list may not exist.
+			// Clamp, never reset. The host replays the cached `models` message every time the view
+			// becomes visible (the C1 fix), and a replay is indistinguishable from a fresh delivery
+			// here — resetting would silently kick a user on page 5 back to page 1 on every
+			// sidebar hide/show. Clamping keeps the page valid if the list is ever shorter.
 			return {
 				...state, status: 'results', models: message.models, source: message.source,
-				reason: message.reason, scanning: false, page: 1,
+				reason: message.reason, scanning: false,
+				page: Math.min(state.page, Math.max(1, pageCount(message.models.length, PAGE_SIZE))),
 			};
 		case 'error':
 			return { ...state, status: 'error', errorMessage: message.message, scanning: false };

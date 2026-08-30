@@ -11,13 +11,19 @@ export interface WebviewMessageSink {
 	postMessage(message: ExtensionToWebview): void;
 }
 
+/** `models` and `error` end a scan. `scanning` and `hardware` only promise a result that may never come. */
+function isTerminal(message: ExtensionToWebview): boolean {
+	return message.type === 'models' || message.type === 'error';
+}
+
 /**
- * The four rules that keep the view honest over time, with no VS Code API in sight:
+ * The five rules that keep the view honest over time, with no VS Code API in sight:
  *
  * - `post()` after dispose is a silent no-op (I1)
  * - becoming visible re-posts the cached last message (C1)
  * - a result from a superseded scan generation is dropped (I2)
  * - `ready` replays the cached message, so a post that raced a lazily-resolving view is not lost
+ * - dispose invalidates the in-flight scan and forgets a non-terminal message (C1, disposal path)
  */
 export class ViewLifecycle {
 	private disposed = false;
@@ -46,6 +52,17 @@ export class ViewLifecycle {
 
 	onDispose(): void {
 		this.disposed = true;
+		// A scan still in flight has nobody left to answer. Bumping the generation makes the
+		// existing `isCurrentScan` guard drop its result exactly like a superseded scan's, so a
+		// view re-resolved in the meantime cannot be hit by the old scan's late `post()`.
+		this.scanGeneration++;
+		// C1 again, by the disposal path this time: replaying `scanning`/`hardware` into a
+		// re-resolved view renders the loading screen, whose only control is disabled while
+		// `state.scanning` is true. The user would be stranded on a permanently sweeping radar
+		// with a dead button. Forget the lie; come back to the idle screen instead.
+		if (this.lastMessage && !isTerminal(this.lastMessage)) {
+			this.lastMessage = undefined;
+		}
 	}
 
 	/** VS Code re-resolves a view that was moved between containers — the core must revive with it. */

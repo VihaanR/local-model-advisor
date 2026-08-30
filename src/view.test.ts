@@ -3,15 +3,17 @@ import { ViewLifecycle } from './view';
 import type { ExtensionToWebview, HardwareInfo } from './models/types';
 
 /**
- * These four rules are the shipped fixes for C1 / I1 / I2 plus the `ready` handshake a lazily
- * resolved view needs. The old `AdvisorPanel` called `vscode.window.createWebviewPanel` directly,
- * so none of them could be tested and C1 shipped anyway. `ViewLifecycle` takes a plain
- * `{ postMessage }` sink instead, which makes all four direct assertions.
+ * These five rules are the shipped fixes for C1 / I1 / I2, the `ready` handshake a lazily resolved
+ * view needs, and C1's disposal path. The old `AdvisorPanel` called `vscode.window.createWebviewPanel`
+ * directly, so none of them could be tested and C1 shipped anyway. `ViewLifecycle` takes a plain
+ * `{ postMessage }` sink instead, which makes all five direct assertions.
  */
 
 const hardware: HardwareInfo = { cpuModel: 'x', physicalCores: 8, ramGB: 32, gpuModel: null, vramGB: 0 };
 const SCANNING: ExtensionToWebview = { type: 'scanning' };
 const HARDWARE: ExtensionToWebview = { type: 'hardware', hardware };
+/** Terminal: a result actually landed, so replaying it later still tells the truth. */
+const MODELS: ExtensionToWebview = { type: 'models', models: [], source: 'live' };
 
 function harness() {
 	const posted: ExtensionToWebview[] = [];
@@ -39,7 +41,9 @@ describe('ViewLifecycle — dispose safety (I1)', () => {
 
 	it('comes back to life when VS Code re-resolves the view with a fresh webview', () => {
 		const { posted, lifecycle } = harness();
-		lifecycle.post(HARDWARE);
+		// Terminal on purpose: a non-terminal message is deliberately forgotten on dispose (below),
+		// so only a real result proves the *revival* rather than the forgetting.
+		lifecycle.post(MODELS);
 		lifecycle.onDispose();
 		posted.length = 0;
 
@@ -47,7 +51,43 @@ describe('ViewLifecycle — dispose safety (I1)', () => {
 		// forever would leave the reopened sidebar permanently mute.
 		lifecycle.onAttach();
 		lifecycle.onReady();
-		expect(posted).toEqual([HARDWARE]);
+		expect(posted).toEqual([MODELS]);
+	});
+});
+
+describe('ViewLifecycle — dispose during an in-flight scan (C1, disposal path)', () => {
+	it('invalidates the in-flight scan so its late result is dropped', () => {
+		const { posted, lifecycle } = harness();
+		const generation = lifecycle.beginScan();
+		lifecycle.post(SCANNING);
+
+		lifecycle.onDispose();
+
+		// The scan promise resolves after dispose; the existing generation guard must reject it
+		// exactly as it rejects a superseded scan's — including into a re-attached view.
+		expect(lifecycle.isCurrentScan(generation)).toBe(false);
+		lifecycle.onAttach();
+		posted.length = 0;
+		expect(lifecycle.isCurrentScan(generation)).toBe(false);
+		expect(posted).toEqual([]);
+	});
+
+	it('forgets a non-terminal message on dispose, so a re-resolved view comes back idle', () => {
+		const { posted, lifecycle } = harness();
+		lifecycle.beginScan();
+		lifecycle.post(SCANNING);
+		lifecycle.post(HARDWARE);
+
+		lifecycle.onDispose();
+		posted.length = 0;
+
+		// Replaying `hardware` here would render the loading screen, whose only control is disabled
+		// while `scanning` is true — a permanently sweeping radar with a dead button. Posting
+		// nothing leaves the fresh webview on `initialState`, which is the idle screen.
+		lifecycle.onAttach();
+		lifecycle.onReady();
+		lifecycle.onVisible();
+		expect(posted).toEqual([]);
 	});
 });
 
@@ -110,8 +150,13 @@ describe('ViewLifecycle — ready handshake', () => {
 		const { posted, lifecycle } = harness();
 		lifecycle.post(SCANNING);
 		lifecycle.post(HARDWARE);
+		// Clearing before `onReady()` is the whole assertion: reading the tail of `posted` without
+		// it would pass even with the replay deleted, because `post()` itself already put HARDWARE
+		// there. Afterwards, `posted` may contain the replay and nothing else — one message, the
+		// latest, not a re-run of every post the webview missed.
+		posted.length = 0;
 		lifecycle.onReady();
-		expect(posted[posted.length - 1]).toEqual(HARDWARE);
+		expect(posted).toEqual([HARDWARE]);
 	});
 
 	it('posts nothing on ready when no scan has run yet — the idle screen stays put', () => {

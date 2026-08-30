@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { PAGE_SIZE } from '../models/constants';
 import { applyUiAction, reduce, initialState, fallbackBannerText } from './state';
-import type { HardwareInfo, ScoredModel } from '../models/types';
+import type { ExtensionToWebview, HardwareInfo, ScoredModel } from '../models/types';
 
 const hw: HardwareInfo = { cpuModel: 'x', physicalCores: 8, ramGB: 16, gpuModel: null, vramGB: 0 };
 const models: ScoredModel[] = [{
@@ -8,6 +9,11 @@ const models: ScoredModel[] = [{
 	downloads: 10, likes: 1, hfUrl: 'https://huggingface.co/a/m', tier: 'cpu', score: 100,
 	provider: 'huggingface', company: 'Acme', family: 'Acme-1',
 }];
+
+/** `pages` full pages of results, so a page number well above 1 is genuinely reachable. */
+function manyModels(pages: number): ScoredModel[] {
+	return Array.from({ length: pages * PAGE_SIZE }, (_, i) => ({ ...models[0], modelId: `a/m${i}` }));
+}
 
 describe('initialState', () => {
 	it('opens idle and not scanning — nothing runs until SCAN is clicked', () => {
@@ -39,9 +45,30 @@ describe('reduce', () => {
 		expect(next.reason).toBe('auth');
 		expect(next.scanning).toBe(false);
 	});
-	it('models resets the page — page 7 of the previous result set may not exist in this one', () => {
+	it('a fresh scan resets the page — page 7 of the previous result set may not exist in this one', () => {
+		// The reset lives on `scanning`, the one message that means "new results are coming", and
+		// it has to survive all the way through the results landing.
+		const onPage7 = { ...initialState, page: 7, models: manyModels(10) };
+		const scanning = reduce(onPage7, { type: 'scanning' });
+		expect(scanning.page).toBe(1);
+		expect(reduce(scanning, { type: 'models', models: manyModels(10), source: 'live' }).page).toBe(1);
+	});
+	it('replaying the same models message keeps the page the user was on', () => {
+		// The host re-posts the cached `models` message every time the sidebar becomes visible
+		// again. Resetting here would kick a user on page 5 back to page 1 on every hide/show,
+		// with nothing having changed.
+		const message: ExtensionToWebview = { type: 'models', models: manyModels(10), source: 'live' };
+		const afterScan = reduce({ ...initialState, page: 5 }, message);
+		expect(afterScan.page).toBe(5);
+		expect(reduce(afterScan, message).page).toBe(5);
+	});
+	it('models clamps a now-out-of-range page instead of dropping the user to page 1', () => {
 		const onPage7 = { ...initialState, page: 7 };
-		expect(reduce(onPage7, { type: 'models', models, source: 'live' }).page).toBe(1);
+		expect(reduce(onPage7, { type: 'models', models: manyModels(3), source: 'live' }).page).toBe(3);
+	});
+	it('models clamps to page 1 when the new result set is empty', () => {
+		const onPage7 = { ...initialState, page: 7 };
+		expect(reduce(onPage7, { type: 'models', models: [], source: 'live' }).page).toBe(1);
 	});
 	it('error sets error status, stores the message, and clears scanning', () => {
 		const next = reduce(initialState, { type: 'error', message: 'boom' });
