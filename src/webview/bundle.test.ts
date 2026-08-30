@@ -24,9 +24,15 @@ interface StubNode {
 	replaceChildren(...kids: (StubNode | string)[]): void;
 	addEventListener(type: string, handler: () => void): void;
 	setAttribute(name: string, value: string): void;
+	getAttribute(name: string): string | null;
+	contains(other: StubNode): boolean;
+	querySelectorAll(selector: string): StubNode[];
+	focus(): void;
 }
 
-function stubNode(tagName: string): StubNode {
+/** `onFocus` lets every node report into a single shared `document.activeElement` slot — see
+ *  `focused` in `runBundle` below, which the real `main.ts` reads to restore focus post-render. */
+function stubNode(tagName: string, onFocus?: (n: StubNode) => void): StubNode {
 	const node: StubNode = {
 		tagName,
 		className: '',
@@ -42,6 +48,14 @@ function stubNode(tagName: string): StubNode {
 		replaceChildren(...kids) { node.children = [...kids]; },
 		addEventListener(type, handler) { (node.handlers[type] ??= []).push(handler); },
 		setAttribute(name, value) { node.attrs[name] = value; },
+		getAttribute(name) { return node.attrs[name] ?? null; },
+		contains(other) { return collect(node).includes(other); },
+		querySelectorAll(selector) {
+			// Only the attribute-presence selector the focus-restore code in main.ts actually uses.
+			if (selector !== '[aria-label]') { throw new Error(`unsupported selector in stub: ${selector}`); }
+			return collect(node).filter((n) => n !== node && n.attrs['aria-label'] !== undefined);
+		},
+		focus() { onFocus?.(node); },
 	};
 	return node;
 }
@@ -185,6 +199,34 @@ describe('webview bundle', () => {
 		expect(posted).toEqual([]);
 	}, 30_000);
 
+	it('keeps keyboard focus on the sort select across consecutive re-renders', async () => {
+		// Regression test: VS Code's Chromium webview fires `change` on a closed <select> on every
+		// arrow-key press, not just on confirm. Each `change` triggers a full re-render that used to
+		// destroy the focused <select> and drop focus to <body>, so a keyboard user could never
+		// arrow past the first alternate option — the second keypress had nothing focused to land on.
+		const { app, post, activeElement } = await runBundle();
+		post({ type: 'models', models: many, source: 'live' });
+
+		const firstSelect = collect(app).find((n) => n.tagName === 'select')!;
+		firstSelect.focus();
+		firstSelect.value = 'name';
+		fire(firstSelect, 'change'); // simulates the first arrow-key press
+
+		const selectAfterFirstChange = collect(app).find((n) => n.tagName === 'select')!;
+		// The re-render replaced the node — focus must have followed to the new one, not <body>.
+		expect(selectAfterFirstChange).not.toBe(firstSelect);
+		expect(selectAfterFirstChange.attrs['aria-label']).toBe('Sort models');
+		expect(activeElement()).toBe(selectAfterFirstChange);
+
+		selectAfterFirstChange.value = 'downloads';
+		fire(selectAfterFirstChange, 'change'); // simulates a second, consecutive arrow-key press
+
+		const selectAfterSecondChange = collect(app).find((n) => n.tagName === 'select')!;
+		expect(selectAfterSecondChange).not.toBe(selectAfterFirstChange);
+		expect(selectAfterSecondChange.attrs['aria-label']).toBe('Sort models');
+		expect(activeElement()).toBe(selectAfterSecondChange);
+	}, 30_000);
+
 	it('offers all nine sort options', async () => {
 		const { app, post } = await runBundle();
 		post({ type: 'models', models: many, source: 'live' });
@@ -212,6 +254,26 @@ describe('webview bundle', () => {
 		expect(posted).toEqual([]);
 	}, 30_000);
 
+	it('restores keyboard focus to the equivalent pager button after clicking to page 2', async () => {
+		// Regression test: clicking "Page 2" used to re-render the whole pager, destroying the
+		// clicked button. Focus fell back to <body>, so the next Tab restarted from the top of the
+		// document instead of continuing on from the pager the user was just navigating.
+		const { app, post, activeElement } = await runBundle();
+		post({ type: 'models', models: many, source: 'live' });
+
+		const pageTwo = collect(app).find((n) => n.attrs['aria-label'] === 'Page 2')!;
+		pageTwo.focus(); // clicking a button focuses it in a real browser
+		fire(pageTwo, 'click');
+
+		const restored = activeElement();
+		expect(restored).not.toBe(pageTwo); // the old button no longer exists post-render
+		expect(restored?.tagName).toBe('button');
+		expect(restored?.attrs['aria-label']).toBe('Page 2');
+		// It's genuinely the freshly-rendered current-page button, not a stray match.
+		expect(restored?.attrs['aria-current']).toBe('page');
+		expect(app.contains(restored!)).toBe(true);
+	}, 30_000);
+
 	it('resets to page 1 when the sort changes, so a stale page cannot strand the user', async () => {
 		const { app, post } = await runBundle();
 		post({ type: 'models', models: many, source: 'live' });
@@ -230,17 +292,24 @@ async function runBundle(): Promise<{
 	app: StubNode;
 	post: (m: ExtensionToWebview) => void;
 	posted: WebviewToExtension[];
+	activeElement: () => StubNode | null;
 }> {
 	const result = await buildWebviewBundle();
 	const code = result.outputFiles![0].text;
 
-	const app = stubNode('div');
+	// Shared focus slot every stub node's `focus()` reports into, mirroring `document.activeElement`
+	// so the focus-restore logic under test can observe where focus actually landed.
+	let focused: StubNode | null = null;
+	const onFocus = (n: StubNode) => { focused = n; };
+
+	const app = stubNode('div', onFocus);
 	const posted: WebviewToExtension[] = [];
 	let messageHandler: ((event: { data: ExtensionToWebview }) => void) | undefined;
 
 	const documentStub = {
 		getElementById: (id: string) => (id === 'app' ? app : null),
-		createElement: (tag: string) => stubNode(tag),
+		createElement: (tag: string) => stubNode(tag, onFocus),
+		get activeElement() { return focused; },
 	};
 	const windowStub = {
 		addEventListener: (type: string, handler: (event: { data: ExtensionToWebview }) => void) => {
@@ -256,5 +325,8 @@ async function runBundle(): Promise<{
 		throw new Error('bundle did not subscribe to host messages');
 	}
 	const handler = messageHandler;
-	return { app, posted, post: (m: ExtensionToWebview) => handler({ data: m }) };
+	return {
+		app, posted, post: (m: ExtensionToWebview) => handler({ data: m }),
+		activeElement: () => focused,
+	};
 }

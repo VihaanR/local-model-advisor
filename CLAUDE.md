@@ -20,7 +20,7 @@ VS Code extension that scans hardware and recommends local AI models.
    - `fetch.ts` — live Hugging Face GGUF catalog fetch, with silent fallback to the bundled `catalog.json` when offline
    - `catalog.json` — bundled offline fallback catalog
 3. `src/secrets.ts` — optional Hugging Face token stored via VS Code SecretStorage.
-4. Results are displayed in a neon-terminal-styled Webview panel: `src/panel.ts` (HTML shell, CSP, message plumbing) + `src/webview/` (`main.ts` rendering/state, `styles.css` styling) — not `showInformationMessage`.
+4. Results are displayed in a neon-terminal-styled sidebar Webview: `src/view.ts` (`AdvisorViewProvider` — HTML shell, CSP, message plumbing; `ViewLifecycle` — the `vscode`-free lifecycle core) + `src/webview/` (`main.ts` rendering/state, `styles.css` styling) — not `showInformationMessage`.
 
 ## Build Commands
 - `npm run compile` — type-check + lint + bundle

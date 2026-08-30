@@ -26,7 +26,40 @@ window.addEventListener('message', (event: MessageEvent<ExtensionToWebview>) => 
 /** Local interaction: no host round trip, so sorting and paging are instant. */
 function dispatch(action: UiAction): void {
 	state = applyUiAction(state, action);
-	render();
+	withFocusPreserved(render);
+}
+
+/**
+ * Every render function below throws away and rebuilds the whole tree from scratch
+ * (`app.replaceChildren(...)`), which silently drops keyboard focus to `document.body`. That's
+ * most visible on the sort `<select>`: VS Code's Chromium webview fires `change` on a *closed*
+ * select on every arrow-key press, not just on confirm, so losing focus after the very first
+ * keystroke strands a keyboard user on it — they can never arrow past the first alternate option.
+ * The pager has the same problem: clicking "Page 2" destroys the clicked button along with
+ * everything else, so a subsequent Tab restarts from the top of the document.
+ *
+ * Restore focus by identity rather than DOM position, since a re-render is free to change position
+ * (a pager button's neighbours differ page to page). `aria-label` is already required to be unique
+ * per interactive control by this project's accessibility rules (see the lifecycle checklist in
+ * .claude/skills/neon-webview-ui/SKILL.md) — the sort select and every pager button already carry
+ * one, so it doubles as a free, stable focus key instead of inventing a new attribute. This lives
+ * here, wrapping every `dispatch()`-triggered render in one place, so a future control that follows
+ * the same `aria-label` convention gets working focus restoration for free.
+ */
+function withFocusPreserved(doRender: () => void): void {
+	const active = document.activeElement;
+	const label = active && app.contains(active) ? active.getAttribute('aria-label') : null;
+	doRender();
+	if (!label) { return; }
+	for (const node of Array.from(app.querySelectorAll('[aria-label]'))) {
+		if (node.getAttribute('aria-label') === label) {
+			(node as HTMLElement).focus();
+			return;
+		}
+	}
+	// No match post-render (e.g. the control the user was on no longer exists, such as a pager
+	// button beyond the new page count) — leaving focus wherever the browser defaulted it is an
+	// acceptable degradation for that edge case.
 }
 
 function render(): void {
