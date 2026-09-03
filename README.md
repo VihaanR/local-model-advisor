@@ -11,6 +11,7 @@ GGUF models on Hugging Face, and ranks what your hardware can really run:
 
 Each recommendation ships with a one-click `ollama run hf.co/<model>` command.
 
+![screenshot](media/screenshot.png)
 ## Usage
 
 1. Click the **Local Model Advisor** icon in the activity bar (the left-hand
