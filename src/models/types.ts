@@ -5,7 +5,10 @@ export interface HardwareInfo {
 	physicalCores: number;
 	ramGB: number;
 	gpuModel: string | null;
+	/** GPU memory budget in GB: dedicated VRAM, or the Metal wired limit on unified memory. */
 	vramGB: number;
+	/** Apple silicon: GPU and CPU share one pool, so partial offload (HYBRID) does not apply. */
+	unifiedMemory: boolean;
 }
 
 export type ModelProvider = 'huggingface' | 'gpt4all';

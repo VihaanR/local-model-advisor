@@ -4,7 +4,7 @@ import { classifyFit, scoreModels } from './score';
 import type { HardwareInfo, ModelRecommendation } from './types';
 
 const rig = (ramGB: number, vramGB: number): HardwareInfo => ({
-	cpuModel: 'Test CPU', physicalCores: 8, ramGB, gpuModel: vramGB > 0 ? 'Test GPU' : null, vramGB,
+	cpuModel: 'Test CPU', physicalCores: 8, ramGB, gpuModel: vramGB > 0 ? 'Test GPU' : null, vramGB, unifiedMemory: false,
 });
 
 const model = (id: string, sizeGB: number, downloads: number): ModelRecommendation => ({
@@ -22,6 +22,11 @@ describe('classifyFit', () => {
 	});
 	it('cpu when no usable GPU but fits in 75% of RAM with 2GB overhead', () => {
 		expect(classifyFit(9, rig(16, 0))).toBe('cpu');
+	});
+	it('never hybrid on unified memory: there is no separate pool to offload into', () => {
+		const mac: HardwareInfo = { ...rig(16, 10.7), unifiedMemory: true };
+		expect(classifyFit(5, mac)).toBe('gpu');
+		expect(classifyFit(10, mac)).toBe('cpu');
 	});
 	it('none when it cannot fit anywhere', () => {
 		expect(classifyFit(11, rig(16, 0))).toBe('none');

@@ -3,37 +3,74 @@ import type { HardwareInfo } from './models/types';
 
 const GB = 1024 * 1024 * 1024;
 const VIRTUAL_GPU = /basic render|virtual|remote|parsec/i;
-const APPLE_UNIFIED_FRACTION = 0.65;
+
+/**
+ * macOS caps how much unified memory the GPU may wire (`iogpu.wired_limit_mb`): about two thirds of
+ * RAM on machines with 36 GB or less, three quarters above that. This is what llama.cpp/Ollama can
+ * actually place on the Metal GPU without the user raising the sysctl.
+ */
+const APPLE_SMALL_FRACTION = 2 / 3;
+const APPLE_LARGE_FRACTION = 3 / 4;
+const APPLE_LARGE_THRESHOLD_GB = 36;
+
+export interface RawController {
+	model: string;
+	/** MB. On Windows this comes from WMI `AdapterRAM`, a 32-bit field that caps near 4 GB. */
+	vram: number | null;
+	/** True when the "VRAM" is a carve-out of system RAM (integrated GPUs). */
+	vramDynamic?: boolean;
+	/** MB, from nvidia-smi when available. Accurate where `vram` is not. */
+	memoryTotal?: number;
+}
 
 export interface RawHardware {
 	cpu: { manufacturer: string; brand: string; physicalCores: number };
 	mem: { total: number };
-	graphics: { controllers: { model: string; vram: number | null }[] };
+	graphics: { controllers: RawController[] };
 }
 
+/** Dedicated VRAM in MB. Shared system memory is not VRAM: counting it would double-count RAM. */
+function dedicatedVramMB(c: RawController): number {
+	if (c.vramDynamic) {
+		return 0;
+	}
+	return c.memoryTotal && c.memoryTotal > 0 ? c.memoryTotal : (c.vram ?? 0);
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
 export function deriveHardware(raw: RawHardware): HardwareInfo {
-	const ramGB = Math.round((raw.mem.total / GB) * 10) / 10;
+	const ramGB = round1(raw.mem.total / GB);
 	const real = raw.graphics.controllers.filter((c) => c.model && !VIRTUAL_GPU.test(c.model));
-	const best = real.reduce<{ model: string; vram: number | null } | null>(
-		(top, c) => (!top || (c.vram ?? 0) > (top.vram ?? 0) ? c : top),
+	// Highest dedicated VRAM wins; with none anywhere, keep the first real adapter so the UI can
+	// still name the integrated GPU.
+	const best = real.reduce<RawController | null>(
+		(top, c) => (!top || dedicatedVramMB(c) > dedicatedVramMB(top) ? c : top),
 		null
 	);
 	const cpuModel = `${raw.cpu.manufacturer} ${raw.cpu.brand}`.trim();
-	let vramGB = best?.vram ? Math.round((best.vram / 1024) * 10) / 10 : 0;
-	let gpuModel = best?.model ?? null;
-	// Apple silicon: unified memory — the GPU can address most of system RAM.
+
 	if (/apple/i.test(raw.cpu.manufacturer)) {
-		vramGB = Math.round(ramGB * APPLE_UNIFIED_FRACTION * 10) / 10;
-		// The integrated GPU is always present on these chips even when no controller is
-		// reported; naming it keeps the UI from showing "None detected · 23.4 GB VRAM".
-		gpuModel = gpuModel ?? cpuModel;
+		const fraction = ramGB > APPLE_LARGE_THRESHOLD_GB ? APPLE_LARGE_FRACTION : APPLE_SMALL_FRACTION;
+		return {
+			cpuModel,
+			physicalCores: raw.cpu.physicalCores,
+			ramGB,
+			// The integrated GPU is always present on these chips even when no controller is
+			// reported; naming it keeps the UI from showing "None detected · 24 GB VRAM".
+			gpuModel: best?.model ?? cpuModel,
+			vramGB: round1(ramGB * fraction),
+			unifiedMemory: true,
+		};
 	}
+
 	return {
 		cpuModel,
 		physicalCores: raw.cpu.physicalCores,
 		ramGB,
-		gpuModel,
-		vramGB,
+		gpuModel: best?.model ?? null,
+		vramGB: best ? round1(dedicatedVramMB(best) / 1024) : 0,
+		unifiedMemory: false,
 	};
 }
 
@@ -42,6 +79,13 @@ export async function scanHardware(): Promise<HardwareInfo> {
 	return deriveHardware({
 		cpu: { manufacturer: cpu.manufacturer, brand: cpu.brand, physicalCores: cpu.physicalCores },
 		mem: { total: mem.total },
-		graphics: { controllers: graphics.controllers.map((c) => ({ model: c.model ?? '', vram: c.vram })) },
+		graphics: {
+			controllers: graphics.controllers.map((c) => ({
+				model: c.model ?? '',
+				vram: c.vram,
+				vramDynamic: c.vramDynamic,
+				memoryTotal: c.memoryTotal,
+			})),
+		},
 	});
 }

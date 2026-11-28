@@ -30,7 +30,8 @@ Pure logic never imports `vscode` or `systeminformation` — keep shells thin so
 - **Score**: tier weight (gpu 3000 / hybrid 2000 / cpu 1000) + `log10(downloads+1) × 100`; top `MAX_RESULTS` (200, `src/models/constants.ts`) returned — a render-cost rail, not an editorial cut, now that the webview paginates. Tier always dominates popularity — a change that lets downloads outrank fit is a bug.
 - **Sorting** (`src/models/sort.ts`, client-side in the webview): 9 orderings (`SORT_KEYS`). Every comparator falls back to `score` descending on a tie, so the grouping sorts (`provider`/`company`/`family`) still surface the best-fit model first inside each group — this tie-break is the part most likely to be dropped on a change, so it's covered by an `it.each(SORT_KEYS)` test in `sort.test.ts`.
 - **Provider** (`ModelRecommendation.provider: 'huggingface' | 'gpt4all'`): which catalog a row came from, set once by the fetcher. Also one of the sort keys ("Source site").
-- **Apple silicon**: unified memory → `vramGB = ramGB × 0.65` (driver-reported VRAM is meaningless there).
+- **Apple silicon**: unified memory → `vramGB` is the macOS Metal wired limit, `ramGB × 2/3` up to 36 GB and `ramGB × 3/4` above (driver-reported VRAM is meaningless there). `unifiedMemory: true` suppresses the HYBRID tier, since there is no separate pool to offload into.
+- **VRAM source**: prefer `memoryTotal` (nvidia-smi) over `vram`, because Windows WMI `AdapterRAM` is 32-bit and caps near 4 GB. Controllers with `vramDynamic: true` (integrated GPUs sharing system RAM) count as 0 VRAM; they can still be named when no discrete card exists. Only the single best card is counted, not the sum across GPUs.
 - **Virtual GPUs** (`basic render|virtual|remote|parsec`) are filtered out before picking the best controller.
 
 ## Data source policy

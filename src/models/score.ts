@@ -9,7 +9,7 @@ export function classifyFit(sizeGB: number, hw: HardwareInfo): FitTier {
 		return 'gpu';
 	}
 	const fitsCpu = sizeGB + CPU_OVERHEAD_GB <= usableRamGB;
-	if (fitsCpu && hw.vramGB >= 4) {
+	if (fitsCpu && hw.vramGB >= 4 && !hw.unifiedMemory) {
 		return 'hybrid';
 	}
 	if (fitsCpu) {
