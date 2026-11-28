@@ -405,6 +405,18 @@ describe('getRecommendations with a pool cache', () => {
 		expect(cache.peek()?.pool[0].modelId).toBe('a/New-8B-GGUF');
 	});
 
+	it('keeps the previous cache when one source fails', async () => {
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+			if (url.includes('gpt4all.io')) { throw new TypeError('fetch failed'); }
+			if (url.includes('/tree/main')) { return { ok: true, json: async () => [{ path: 'New-8B-Q4_K_M.gguf', size: 4.9e9 }] }; }
+			return { ok: true, json: async () => [{ id: 'a/New-8B-GGUF', downloads: 10 }] };
+		}));
+		const cache = memoryCache({ savedAt: Date.now() - 7 * HOUR, pool: [row('Old-8B')] });
+		const { source } = await getRecommendations(hw, { cache });
+		expect(source).toBe('live');
+		expect(cache.peek()?.pool[0].modelId).toBe('a/Old-8B');
+	});
+
 	it('when offline, prefers the last fetched pool over the bundled catalog, and says how old it is', async () => {
 		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
 		const savedAt = Date.now() - 3 * 24 * HOUR;

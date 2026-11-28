@@ -105,11 +105,13 @@ function poolCache(context: vscode.ExtensionContext): PoolCache {
 	};
 }
 
-const TERMINAL_NAME = 'Ollama';
-
+/**
+ * A new terminal per run: `ollama run` leaves its terminal in an interactive chat, so text sent to
+ * a reused one would arrive as a chat message instead of a shell command.
+ */
 function runInTerminal(command: string): void {
-	const terminal = vscode.window.terminals.find((t) => t.name === TERMINAL_NAME && t.exitStatus === undefined)
-		?? vscode.window.createTerminal(TERMINAL_NAME);
+	const model = command.replace(/^ollama run hf\.co\//, '');
+	const terminal = vscode.window.createTerminal(`Ollama: ${model}`);
 	terminal.show();
 	terminal.sendText(command);
 }

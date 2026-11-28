@@ -276,11 +276,15 @@ export async function getRecommendations(
 
 	if (live.length > 0) {
 		const refined = await refineTopModels(dedupeByName(live), hw, contextTokens, opts.token, prep);
-		try {
-			// Cache the pool as fetched; the auto-context assumption is applied fresh at each scoring.
-			await opts.cache?.write(refined);
-		} catch {
-			// A cache that cannot be written only costs the next scan its speed-up.
+		// Cache only a complete pool: a partial one (one source failed) would hide that source's models
+		// from offline scans for up to 30 days. The auto-context assumption is applied at each scoring.
+		const complete = hfResult.status === 'fulfilled' && gpt4AllResult.status === 'fulfilled';
+		if (complete) {
+			try {
+				await opts.cache?.write(refined);
+			} catch {
+				// A cache that cannot be written only costs the next scan its speed-up.
+			}
 		}
 		return { models: scoreModels(prep(refined), hw, contextTokens), source: 'live', contextTokens };
 	}
