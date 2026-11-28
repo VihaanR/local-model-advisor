@@ -46,6 +46,23 @@
         "title": "Local Model Advisor: Set Hugging Face Token"
       }
     ],
+    "configuration": {
+      "title": "Local Model Advisor",
+      "properties": {
+        "localModelAdvisor.contextLength": {
+          "type": "number",
+          "enum": [
+            2048,
+            4096,
+            8192,
+            16384,
+            32768
+          ],
+          "default": 4096,
+          "markdownDescription": "Context window (tokens) to size the KV cache for. `ollama run` uses 4096 unless you raise `num_ctx`; longer contexts need more memory and can move a model to a lower tier."
+        }
+      }
+    },
     "viewsContainers": {
       "activitybar": [
         {

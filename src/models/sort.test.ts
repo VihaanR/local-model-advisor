@@ -18,6 +18,8 @@ const m = (
 	company: 'Acme',
 	family: 'Acme-1',
 	tier: 'cpu',
+	quant: 'Q4_K_M',
+	quantVerified: false,
 	score: 1000,
 	...over,
 });

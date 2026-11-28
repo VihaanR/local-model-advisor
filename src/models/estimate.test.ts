@@ -29,9 +29,9 @@ describe('parseParamCount', () => {
 });
 
 describe('estimateSizeGB', () => {
-	it('uses ~0.6 GB per billion params (Q4), 1 decimal', () => {
-		expect(estimateSizeGB(8)).toBe(4.8);
-		expect(estimateSizeGB(1.1)).toBe(0.7);
-		expect(estimateSizeGB(56)).toBe(33.6);
+	it('estimates a Q4_K_M file in GiB, 1 decimal (detailed cases live in quant.test.ts)', () => {
+		expect(estimateSizeGB(8)).toBe(4.6);
+		expect(estimateSizeGB(1.1)).toBe(0.6);
+		expect(estimateSizeGB(56)).toBe(31.9);
 	});
 });

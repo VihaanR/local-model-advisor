@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import rawCatalog from './catalog.json';
-import { fetchLiveModels, loadFallbackCatalog, getRecommendations, classifyFetchError, isModelRecommendation, HttpError } from './fetch';
+import { fetchLiveModels, loadFallbackCatalog, getRecommendations, classifyFetchError, isModelRecommendation, resolveParamsB, HttpError } from './fetch';
 import type { HardwareInfo } from './types';
 
 const hw: HardwareInfo = { cpuModel: 'x', physicalCores: 8, ramGB: 32, gpuModel: 'g', vramGB: 12, unifiedMemory: false };
@@ -19,13 +19,28 @@ describe('fetchLiveModels', () => {
 		vi.stubGlobal('fetch', fetchMock);
 		const out = await fetchLiveModels({ token: 'hf_test' });
 		expect(out).toHaveLength(1);
-		expect(out[0]).toMatchObject({ modelId: 'a/Llama-3.1-8B-GGUF', paramsB: 8, estimatedSizeGB: 4.8, minRamGB: 10 });
+		expect(out[0]).toMatchObject({ modelId: 'a/Llama-3.1-8B-GGUF', paramsB: 8, estimatedSizeGB: 4.6, minRamGB: 9 });
 		const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>;
 		expect(headers.Authorization).toBe('Bearer hf_test');
 	});
 	it('throws on a non-OK response', async () => {
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 429 }));
 		await expect(fetchLiveModels()).rejects.toThrow('429');
+	});
+	it('uses Hugging Face GGUF metadata for repos whose name carries no size', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+			ok: true,
+			json: async () => [{ id: 'a/Phi-4-mini-instruct-GGUF', downloads: 5, gguf: { total: 3_836_021_856 } }],
+		}));
+		const out = await fetchLiveModels();
+		expect(out).toHaveLength(1);
+		expect(out[0].paramsB).toBe(3.8);
+	});
+	it('asks the listing for GGUF metadata', async () => {
+		const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+		vi.stubGlobal('fetch', fetchMock);
+		await fetchLiveModels();
+		expect(fetchMock.mock.calls[0][0] as string).toContain('expand[]=gguf');
 	});
 	it('requests the text-generation pipeline filter', async () => {
 		const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
@@ -73,6 +88,24 @@ describe('fetchLiveModels', () => {
 		const out = await fetchLiveModels();
 		expect(out).toHaveLength(1);
 		expect(out[0].modelId).toBe('TheBloke/Llama-3.1-8B-Instruct-GGUF');
+	});
+});
+
+describe('resolveParamsB', () => {
+	it('prefers metadata when the name has no size', () => {
+		expect(resolveParamsB('a/Phi-4-mini', 3.84e9)).toBe(3.8);
+	});
+	it('uses the name when metadata is missing', () => {
+		expect(resolveParamsB('a/Llama-3.1-8B', undefined)).toBe(8);
+	});
+	it('takes the larger when they disagree, so an effective-size name cannot understate', () => {
+		// "E4B" names the effective size; the real weights are 7.5B.
+		expect(resolveParamsB('a/Model-E4B', 7.5e9)).toBe(7.5);
+		// Metadata from an auxiliary draft file must not shrink a 27B model.
+		expect(resolveParamsB('a/Model-27B-MTP', 0.5e9)).toBe(27);
+	});
+	it('returns null when neither source knows', () => {
+		expect(resolveParamsB('a/mystery', undefined)).toBeNull();
 	});
 });
 
@@ -202,5 +235,59 @@ describe('getRecommendations', () => {
 		const { models, source } = await getRecommendations(hw);
 		expect(source).toBe('live');
 		expect(models.length).toBeGreaterThan(0);
+	});
+
+	it('replaces estimates with real per-quant sizes and tags the command with a verified quant', async () => {
+		const GiB = 1024 ** 3;
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+			if (url.includes('gpt4all.io')) { return { ok: true, json: async () => [] }; }
+			if (url.includes('/tree/main')) {
+				return { ok: true, json: async () => [
+					{ path: 'Real-8B-Q4_K_M.gguf', size: 4.58 * GiB },
+					{ path: 'Real-8B-Q6_K.gguf', size: 6.14 * GiB },
+				] };
+			}
+			return { ok: true, json: async () => [{ id: 'a/Real-8B-GGUF', downloads: 10 }] };
+		}));
+		const { models } = await getRecommendations(hw);
+		expect(models[0]).toMatchObject({ quant: 'Q6_K', quantVerified: true, estimatedSizeGB: 6.1, tier: 'gpu' });
+	});
+
+	it('drops a repo whose file listing holds no GGUF at all', async () => {
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+			if (url.includes('gpt4all.io')) { return { ok: true, json: async () => [] }; }
+			if (url.includes('/tree/main')) {
+				return url.includes('Empty')
+					? { ok: true, json: async () => [{ path: 'model.safetensors', size: 1e9 }] }
+					: { ok: true, json: async () => [{ path: 'Good-8B-Q4_K_M.gguf', size: 4.9e9 }] };
+			}
+			return { ok: true, json: async () => [
+				{ id: 'a/Empty-8B-GGUF', downloads: 99 },
+				{ id: 'a/Good-8B-GGUF', downloads: 1 },
+			] };
+		}));
+		const { models } = await getRecommendations(hw);
+		expect(models.map((m) => m.modelId)).toEqual(['a/Good-8B-GGUF']);
+	});
+
+	it('keeps a repo whose weights carry no quant marker, on estimates', async () => {
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+			if (url.includes('gpt4all.io')) { return { ok: true, json: async () => [] }; }
+			if (url.includes('/tree/main')) { return { ok: true, json: async () => [{ path: 'Spark-4B.gguf', size: 2.5e9 }] }; }
+			return { ok: true, json: async () => [{ id: 'a/Spark-4B-GGUF', downloads: 10 }] };
+		}));
+		const { models } = await getRecommendations(hw);
+		expect(models[0]).toMatchObject({ modelId: 'a/Spark-4B-GGUF', quantVerified: false });
+	});
+
+	it('keeps the estimate when a size lookup fails', async () => {
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+			if (url.includes('gpt4all.io')) { return { ok: true, json: async () => [] }; }
+			if (url.includes('/tree/main')) { throw new TypeError('fetch failed'); }
+			return { ok: true, json: async () => [{ id: 'a/Real-8B-GGUF', downloads: 10 }] };
+		}));
+		const { models, source } = await getRecommendations(hw);
+		expect(source).toBe('live');
+		expect(models[0]).toMatchObject({ modelId: 'a/Real-8B-GGUF', quantVerified: false });
 	});
 });

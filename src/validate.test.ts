@@ -28,6 +28,13 @@ describe('isAllowedCopyText', () => {
 	it('allows the exact ollama run command the UI emits', () => {
 		expect(isAllowedCopyText('ollama run hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF')).toBe(true);
 	});
+	it('allows a quant tag on the command', () => {
+		expect(isAllowedCopyText('ollama run hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF:Q5_K_M')).toBe(true);
+	});
+	it('rejects a tag carrying anything but a quant name', () => {
+		expect(isAllowedCopyText('ollama run hf.co/a/b:Q4; rm -rf ~')).toBe(false);
+		expect(isAllowedCopyText('ollama run hf.co/a/b:')).toBe(false);
+	});
 	it('allows repo names with dots, dashes and underscores', () => {
 		expect(isAllowedCopyText('ollama run hf.co/TheBloke/Mistral-7B-Instruct-v0.1_GGUF')).toBe(true);
 	});

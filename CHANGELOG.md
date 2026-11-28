@@ -4,6 +4,15 @@
 
 - **Fixed:** clicking a filter chip no longer drops keyboard focus to the top
   of the view.
+- **Changed: real sizes and a recommended quant per model.** Parameter counts
+  come from Hugging Face's GGUF metadata, so models whose names carry no size
+  (about a quarter of the top 500) are no longer dropped. The top 50 repos get
+  their real per-quant file sizes, each row picks the best quant that fits, and
+  the copied command includes it (`ollama run hf.co/<repo>:Q6_K`). Repos with
+  no GGUF weights are dropped.
+- **Changed:** memory estimates include a KV cache that scales with model size
+  and the new `localModelAdvisor.contextLength` setting, replacing the fixed
+  0.8 GB / 2 GB allowances.
 - **Release:** the Publish workflow now refuses an already-tagged version and
   tags `vX.Y.Z` after a successful publish.
 - **Fixed:** NVIDIA cards on Windows that WMI reports as 4 GB now use the

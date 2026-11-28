@@ -1,18 +1,23 @@
 import catalog from './catalog.json';
-import { CPU_OVERHEAD_GB, OS_RESERVE_FRACTION, TIMEOUT_MS } from './constants';
+import { DEFAULT_CONTEXT_TOKENS, REFINE_CONCURRENCY, REFINE_COUNT, TIMEOUT_MS } from './constants';
 import { dedupeByName } from './dedupe';
 import { HttpError, classifyFetchError } from './errors';
-import { estimateSizeGB, parseParamCount } from './estimate';
+import { parseParamCount } from './estimate';
+import { estimateSizeGB, hasModelGguf, quantSizesFromTree, type TreeFile } from './quant';
 import { fetchGpt4AllModels } from './gpt4all';
-import { scoreModels } from './score';
+import { minRamGB, scoreModels } from './score';
 import { resolveOrigin } from './taxonomy';
 import type { CatalogSource, FetchFailureReason, HardwareInfo, ModelRecommendation, ScoredModel } from './types';
 
 export { HttpError, classifyFetchError };
 
-// limit=500 measured against the live endpoint: ~318 usable models after filtering and de-duplication,
-// ~400ms, 0.26 MB — flat latency versus limit=100, and rank 500+ is obscure repackagings anyway.
-const HF_ENDPOINT = 'https://huggingface.co/api/models?filter=gguf&pipeline_tag=text-generation&sort=downloads&limit=500';
+// limit=500 measured against the live endpoint: ~318 usable models after filtering and de-duplication.
+// `expand[]=gguf` adds Hugging Face's own GGUF metadata (param count for 497 of the top 500, measured
+// 2026-11-28). Asking for any `expand` drops the default fields, so downloads/likes/tags are listed too.
+// The cost is payload: ~3.9 MB instead of ~0.26 MB, because the chat template rides along.
+const HF_ENDPOINT = 'https://huggingface.co/api/models?filter=gguf&pipeline_tag=text-generation&sort=downloads&limit=500'
+	+ '&expand[]=gguf&expand[]=downloads&expand[]=likes&expand[]=tags';
+const HF_TREE = (modelId: string) => `https://huggingface.co/api/models/${modelId}/tree/main?recursive=true`;
 
 interface HfRow {
 	modelId?: string;
@@ -21,6 +26,23 @@ interface HfRow {
 	likes?: number;
 	/** Already present in the default listing response — resolving lineage costs no extra request. */
 	tags?: string[];
+	gguf?: { total?: number };
+}
+
+/**
+ * Billions of params from HF's GGUF metadata, cross-checked against the name.
+ *
+ * Neither source is reliable alone: names carry no size for ~24% of the pool and are wrong for
+ * "E4B"-style effective-size names, while `gguf.total` is read from one file and can describe an
+ * auxiliary draft/MTP file (a "27B" repo reporting 0.5B). Taking the larger is the conservative
+ * choice: overstating size can only demote a model to a safer tier.
+ */
+export function resolveParamsB(modelId: string, ggufTotal: number | undefined): number | null {
+	const fromName = parseParamCount(modelId);
+	const fromMeta = ggufTotal && ggufTotal > 0 ? Math.round((ggufTotal / 1e9) * 10) / 10 : null;
+	if (fromName === null) { return fromMeta; }
+	if (fromMeta === null) { return fromName; }
+	return Math.max(fromName, fromMeta);
 }
 
 export async function fetchLiveModels(
@@ -44,7 +66,7 @@ export async function fetchLiveModels(
 		if (!modelId) {
 			continue;
 		}
-		const paramsB = parseParamCount(modelId);
+		const paramsB = resolveParamsB(modelId, row.gguf?.total);
 		if (paramsB === null) {
 			continue;
 		}
@@ -57,7 +79,7 @@ export async function fetchLiveModels(
 			modelId,
 			paramsB,
 			estimatedSizeGB: sizeGB,
-			minRamGB: Math.ceil((sizeGB + CPU_OVERHEAD_GB) / (1 - OS_RESERVE_FRACTION)),
+			minRamGB: minRamGB(sizeGB, paramsB),
 			downloads: row.downloads ?? 0,
 			likes: row.likes ?? 0,
 			hfUrl: `https://huggingface.co/${modelId}`,
@@ -100,12 +122,80 @@ export function loadFallbackCatalog(): ModelRecommendation[] {
 		.map((row) => ({ ...row, provider: 'huggingface' as const }));
 }
 
+/**
+ * Real per-quant file sizes for one repo. An empty result means the repo has no GGUF weights at all;
+ * `null` means it has some but none name their quant, so the caller should keep its estimate.
+ */
+export async function fetchQuantSizes(
+	modelId: string, opts: { token?: string; signal?: AbortSignal } = {}
+): Promise<Record<string, number> | null> {
+	const headers: Record<string, string> = { 'User-Agent': 'local-model-advisor-vscode' };
+	if (opts.token) {
+		headers.Authorization = `Bearer ${opts.token}`;
+	}
+	const res = await fetch(HF_TREE(modelId), { headers, signal: opts.signal ?? AbortSignal.timeout(TIMEOUT_MS) });
+	if (!res.ok) {
+		throw new HttpError(res.status, `Hugging Face tree returned ${res.status}`);
+	}
+	const files = (await res.json()) as unknown;
+	// A malformed listing must not read as "no GGUF here": that would drop a real model.
+	if (!Array.isArray(files) || files.some((f) => typeof (f as TreeFile | null)?.path !== 'string')) {
+		throw new Error(`Unexpected file listing for ${modelId}`);
+	}
+	if (!hasModelGguf(files)) {
+		return {};
+	}
+	const sizes = quantSizesFromTree(files);
+	return Object.keys(sizes).length > 0 ? sizes : null;
+}
+
+async function mapLimited<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+	let next = 0;
+	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+		while (next < items.length) {
+			await fn(items[next++]);
+		}
+	});
+	await Promise.all(workers);
+}
+
+/**
+ * Replaces size estimates with real file sizes for the repos most likely to be shown, and drops
+ * repos that turn out to hold no GGUF at all. A failed lookup keeps the estimate: refinement can
+ * only improve accuracy, never cost the user a result.
+ */
+async function refineTopModels(
+	pool: ModelRecommendation[], hw: HardwareInfo, contextTokens: number, token?: string
+): Promise<ModelRecommendation[]> {
+	const ranked = scoreModels(pool, hw, contextTokens);
+	const targets = ranked
+		.filter((m) => m.provider === 'huggingface' && !m.quantSizesGB)
+		.slice(0, REFINE_COUNT)
+		.map((m) => m.modelId);
+	const sizes = new Map<string, Record<string, number>>();
+	await mapLimited(targets, REFINE_CONCURRENCY, async (modelId) => {
+		try {
+			const found = await fetchQuantSizes(modelId, { token });
+			if (found) { sizes.set(modelId, found); }
+		} catch {
+			// Keep the estimate.
+		}
+	});
+	return pool.flatMap((m) => {
+		const found = sizes.get(m.modelId);
+		if (!found) { return [m]; }
+		if (Object.keys(found).length === 0) { return []; }
+		return [{ ...m, quantSizesGB: found }];
+	});
+}
+
 export async function getRecommendations(
 	hw: HardwareInfo,
-	opts: { token?: string } = {}
+	opts: { token?: string; contextTokens?: number } = {}
 ): Promise<{ models: ScoredModel[]; source: CatalogSource; reason?: FetchFailureReason }> {
+	const contextTokens = opts.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
 	const [hfResult, gpt4AllResult] = await Promise.allSettled([
-		fetchLiveModels(opts),
+		fetchLiveModels({ token: opts.token }),
 		fetchGpt4AllModels(),
 	]);
 
@@ -115,16 +205,18 @@ export async function getRecommendations(
 	];
 
 	if (live.length > 0) {
-		return { models: scoreModels(dedupeByName(live), hw), source: 'live' };
+		const refined = await refineTopModels(dedupeByName(live), hw, contextTokens, opts.token);
+		return { models: scoreModels(refined, hw, contextTokens), source: 'live' };
 	}
 
+	const fallback = scoreModels(loadFallbackCatalog(), hw, contextTokens);
 	// Both sources answering successfully with nothing usable is an upstream/index problem —
 	// reporting it as a network failure would blame the user's connection for someone else's bug.
 	const bothAnswered = hfResult.status === 'fulfilled' && gpt4AllResult.status === 'fulfilled';
 	if (bothAnswered) {
-		return { models: scoreModels(loadFallbackCatalog(), hw), source: 'fallback', reason: 'empty' };
+		return { models: fallback, source: 'fallback', reason: 'empty' };
 	}
 
 	const primaryError = hfResult.status === 'rejected' ? hfResult.reason : (gpt4AllResult as PromiseRejectedResult).reason;
-	return { models: scoreModels(loadFallbackCatalog(), hw), source: 'fallback', reason: classifyFetchError(primaryError) };
+	return { models: fallback, source: 'fallback', reason: classifyFetchError(primaryError) };
 }
