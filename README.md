@@ -43,9 +43,12 @@ keychain (VS Code SecretStorage), never in settings or on disk in plain text.
 
 ## Privacy
 
-Hardware details never leave your machine. The only network call is a public
-model-listing request to `huggingface.co`; when offline, a bundled catalog is
-used instead.
+Hardware details never leave your machine. Each scan makes two public,
+read-only catalog requests: the model listing from `huggingface.co`, and the
+GPT4All catalog from `gpt4all.io/models/models3.json`. Neither request includes
+anything about your hardware. If you set a Hugging Face token, it is sent only
+to `huggingface.co`. When both requests fail, a bundled catalog is used
+instead.
 
 ## How sizes are estimated
 

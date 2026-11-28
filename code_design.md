@@ -10,23 +10,16 @@
 
 ---
 
-## BUILD STATUS — updated 2026-07-31 (fix wave 2 landed; Task 13 planned, not started)
+## BUILD STATUS — updated 2026-11-28 (Task 13 landed; 0.2.0 published)
 
 ### 🔴 RESUME HERE (next session)
 
-**Tasks 1–12 are COMPLETE, reviewed and pushed. [Task 13](#task-13-sidebar-view-paginated-results-and-sorting---planned-not-started) is planned but NOT started — it is the next piece of work.**
+**Tasks 1–13 are COMPLETE and merged.** Task 13 (sidebar, pagination, 9 sorts) landed in `05d628b`, with follow-up fixes in `882489b` and `2eb00c3`. 0.2.0 is live on the VS Code Marketplace as `vihaan-raut.local-model-advisor`. It was published manually rather than through the Publish workflow, so the repo has no release tags yet.
 
-Fix wave 2 closed every outstanding item from the original scope: all 11 D3 minors, both D5 tripwires, Task 11's workflows, and D6's skill checklist. Test suite grew from 7 files / 47 tests to **9 files / 74 tests**, all green, and everything is pushed to `origin/master`.
+The status notes further down this section are a historical log from 2026-07-31. Where they disagree with `git log`, trust `git log`.
 
-To resume:
+Next work comes from the 2026-11-28 sprint audit: fit accuracy (real per-quant sizes, KV cache, Apple Silicon and Windows VRAM detection), a ranking that prefers capability over popularity, and Ollama integration. It ships as a sequence of small PRs.
 
-1. **Implement [Task 13](#task-13-sidebar-view-paginated-results-and-sorting---planned-not-started)** — sidebar webview (replacing the editor tab), all fitting models paginated 25 per page behind a numbered pager, and a 9-option sort dropdown. A 0.2.0 minor release. Start at its Step 1; the decisions table near the top is already settled with the user and should not be relitigated.
-2. **D4 — work this environment cannot do** (both need a GUI; `code` is still not on PATH here). ⚠️ **Do these *after* Task 13**, not before: Task 13 replaces the editor tab with a sidebar, so a screenshot captured now would be obsolete immediately.
-   - Capture `media/screenshot.png` of the **sidebar** and re-add `![screenshot](media/screenshot.png)` to `README.md`. The broken reference was removed from the README on 2026-07-31 (the file never existed), so nothing renders broken in the meantime. When re-adding: vsce rewrites the relative path to `https://raw.githubusercontent.com/VihaanR/local-model-advisor/HEAD/media/screenshot.png`, so the PNG must be committed **and pushed** — being inside the `.vsix` is not enough.
-   - `code --install-extension local-model-advisor-<version>.vsix` (0.2.0 once Task 13 lands), then open the sidebar once from the installed build.
-3. **Task 11 Step 3 — external accounts only**: create the Marketplace publisher (ID must match `publisher: "vihaan-raut"` in `package.json`) and an Azure DevOps PAT. Then either `npx vsce login vihaan-raut && npx vsce publish`, or add the PAT as the `VSCE_PAT` repo secret and run the Publish workflow. The workflows themselves are written and committed.
-
-Nothing in Part D is outstanding any more except D4.-=-===
 ### Repo state
 
 - **Remote:** `origin` → `https://github.com/VihaanR/local-model-advisor.git`, already pushed. `master` is the GitHub default branch.

@@ -192,6 +192,8 @@ function filterChips(): HTMLElement {
 		const chip = el('button', `chip${active ? ' active' : ''}`, opt === 'all' ? 'All' : TIER_LABEL[opt]);
 		// The active chip is styled, not just selected — screen readers need it stated explicitly.
 		chip.setAttribute('aria-pressed', String(active));
+		// Also the focus-restore key in `withFocusPreserved`, which matches controls by aria-label.
+		chip.setAttribute('aria-label', opt === 'all' ? 'Show all models' : `Show ${TIER_LABEL[opt]} models`);
 		chip.addEventListener('click', () => dispatch({ type: 'setFilter', filter: opt }));
 		chips.append(chip);
 	}

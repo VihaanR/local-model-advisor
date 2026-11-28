@@ -5,7 +5,7 @@ name: Publish
 on: workflow_dispatch
 
 permissions:
-  contents: read
+  contents: write # pushes the vX.Y.Z tag after a successful publish
 
 jobs:
   publish:
@@ -17,6 +17,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Refuse to publish a version that already has a tag: it was released before.
+      - name: Check version is unreleased
+        run: |
+          VERSION="v$(node -p "require('./package.json').version")"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          git fetch --tags --quiet
+          if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            echo "::error::$VERSION is already tagged. Bump the version in package.json first."
+            exit 1
+          fi
       # Never publish an unverified build — these are the same gates CI enforces.
       - run: npm run lint
       - run: npm run check-types
@@ -25,3 +35,10 @@ jobs:
       - run: npx vsce publish
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      # Tag only after the Marketplace accepted the build, so every tag is a real release.
+      - name: Tag the release
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$VERSION" -m "$VERSION (published to the VS Code Marketplace)"
+          git push origin "$VERSION"
