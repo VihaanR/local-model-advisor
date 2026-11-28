@@ -180,8 +180,9 @@ function renderResults(): void {
 	app.append(el('div', 'footnote',
 		'Each row picks the best quantization that fits: up to Q8_0 on GPU, Q4_K_M otherwise. Sizes are real file ' +
 		'sizes where Hugging Face lists them; ~ marks an estimate, and Q4_K_M? means the repo\'s files were not ' +
-		'checked, so Ollama loads its default quant (usually Q4_K_M). Memory includes the KV cache for a ' +
-		`${state.contextTokens.toLocaleString()}-token context (setting: localModelAdvisor.contextLength). ` +
+		'checked, so Ollama loads its default quant (usually Q4_K_M). Memory includes the KV cache for up to a ' +
+		`${state.contextTokens.toLocaleString()}-token context (setting: localModelAdvisor.contextLength), capped at ` +
+		'each model\'s trained length as Ollama does. ' +
 		'GPU TURBO = fully fits in VRAM. HYBRID = partial GPU offload. CPU OK = fits in system RAM.'));
 	app.append(scanButton('Rescan'));
 }
