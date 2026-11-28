@@ -34,5 +34,5 @@ description: Use when packaging, versioning, or publishing Local Model Advisor t
 npx vsce publish            # after vsce login; reads version from package.json
 ```
 
-or GitHub → Actions → Publish → Run workflow. Afterwards verify the listing renders (icon, README images, badges) at
+or GitHub → Actions → Publish → Run workflow (preferred: it refuses an already-tagged version and pushes the `vX.Y.Z` tag after a successful publish; a local `vsce publish` leaves the repo untagged, which is how 0.2.0 shipped). Afterwards verify the listing renders (icon, README images, badges) at
 `https://marketplace.visualstudio.com/items?itemName=<publisher>.local-model-advisor` — README image paths must be repo-relative and pushed, or they 404 on the listing page.

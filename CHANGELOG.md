@@ -4,6 +4,8 @@
 
 - **Fixed:** clicking a filter chip no longer drops keyboard focus to the top
   of the view.
+- **Release:** the Publish workflow now refuses an already-tagged version and
+  tags `vX.Y.Z` after a successful publish.
 - **Docs:** the README privacy section now lists the GPT4All catalog request,
   which 0.2.0 already makes.
 
