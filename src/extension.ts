@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { scanHardware } from './hardware';
-import { getRecommendations } from './models/fetch';
+import { getRecommendations, type CachedPool, type PoolCache } from './models/fetch';
+import { fetchInstalledModels, isInstalled } from './ollama';
 import { getHfToken, promptAndStoreHfToken } from './secrets';
 import { isAllowedCopyText, isAllowedExternalUrl } from './validate';
 import { AdvisorViewProvider } from './view';
@@ -59,6 +60,14 @@ function handleWebviewMessage(
 				vscode.window.showInformationMessage('Command copied — paste it in your terminal.')
 			);
 			break;
+		case 'runInTerminal':
+			// Same allow-list as copy: the text came back from the webview, so it is untrusted.
+			if (!isAllowedCopyText(message.text)) {
+				void vscode.window.showWarningMessage('Local Model Advisor: refused to run an unexpected command.');
+				return;
+			}
+			runInTerminal(message.text);
+			break;
 		case 'ready':
 			// Handled inside the view provider — it is a lifecycle signal, not a user action.
 			break;
@@ -73,15 +82,38 @@ async function runScan(context: vscode.ExtensionContext, provider: AdvisorViewPr
 		if (!provider.isCurrentScan(generation)) { return; }
 		provider.post({ type: 'hardware', hardware });
 		const token = await getHfToken(context);
-		const { models, source, reason, contextTokens } = await getRecommendations(hardware, {
-			token, contextTokens: readContextLength(),
-		});
+		const [{ models, source, reason, cachedAt, contextTokens }, installed] = await Promise.all([
+			getRecommendations(hardware, { token, contextTokens: readContextLength(), cache: poolCache(context) }),
+			fetchInstalledModels(),
+		]);
 		if (!provider.isCurrentScan(generation)) { return; }
-		provider.post({ type: 'models', models, source, reason, contextTokens });
+		const marked = installed.size > 0 ? models.map((m) => ({ ...m, installed: isInstalled(m, installed) })) : models;
+		provider.post({ type: 'models', models: marked, source, reason, contextTokens, cachedAt });
 	} catch (err) {
 		if (!provider.isCurrentScan(generation)) { return; }
 		provider.post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
 	}
+}
+
+const POOL_CACHE_KEY = 'livePool.v1';
+
+/** The last live model pool, kept in `globalState` (local to this machine, never synced). */
+function poolCache(context: vscode.ExtensionContext): PoolCache {
+	return {
+		read: () => context.globalState.get<CachedPool>(POOL_CACHE_KEY),
+		write: (pool, savedAt = Date.now()) => context.globalState.update(POOL_CACHE_KEY, { savedAt, pool }),
+	};
+}
+
+/**
+ * A new terminal per run: `ollama run` leaves its terminal in an interactive chat, so text sent to
+ * a reused one would arrive as a chat message instead of a shell command.
+ */
+function runInTerminal(command: string): void {
+	const model = command.replace(/^ollama run hf\.co\//, '');
+	const terminal = vscode.window.createTerminal(`Ollama: ${model}`);
+	terminal.show();
+	terminal.sendText(command);
 }
 
 /** The configured context length; `AUTO_CONTEXT` (match Ollama) for auto or anything unexpected. */

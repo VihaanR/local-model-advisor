@@ -292,6 +292,17 @@ describe('webview bundle', () => {
 		expect(app.contains(restored!)).toBe(true);
 	}, 30_000);
 
+	it('offers a run-in-terminal button that sends the same validated command as copy', async () => {
+		const { app, post, posted } = await runBundle();
+		post({ type: 'models', models: [{ ...model, installed: true }], source: 'live' });
+		const nodes = collect(app);
+		const run = nodes.find((n) => n.className.includes('run-btn'))!;
+		expect(run.attrs['aria-label']).toContain(model.modelId);
+		expect(textOf(app)).toMatch(/installed/i);
+		fire(run, 'click');
+		expect(posted.at(-1)).toEqual({ type: 'runInTerminal', text: `ollama run hf.co/${model.modelId}:${model.quant}` });
+	}, 30_000);
+
 	it('resets to page 1 when the sort changes, so a stale page cannot strand the user', async () => {
 		const { app, post } = await runBundle();
 		post({ type: 'models', models: many, source: 'live' });
