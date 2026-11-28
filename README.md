@@ -60,8 +60,9 @@ Quants below ~3.5 bits per weight (Q2 and lower) are never offered.
 - **Parameter counts** come from Hugging Face's own GGUF metadata, cross-checked
   against the repository name.
 - **File sizes** are the real sizes of the files in the repository for the top
-  results. When a size is estimated instead, it is marked with `~`, and the
-  copied command leaves the quant tag off, so Ollama picks the repo's default.
+  results. When a size is estimated instead, it is marked with `~`, the row
+  shows Q4_K_M, and the copied command leaves the quant tag off, so Ollama
+  loads the repo's default, which is Q4_K_M when the repo has it.
 - **Memory needed** includes the KV cache for the context length in the
   `localModelAdvisor.contextLength` setting. By default it matches what
   `ollama run` allocates on your machine: 4k tokens below 24 GB of VRAM, 32k

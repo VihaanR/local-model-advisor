@@ -26,3 +26,5 @@ export const PAGE_SIZE = 25;             // rows per page in the webview pager
 /** How many top-ranked Hugging Face repos get their real per-quant file sizes looked up per scan. */
 export const REFINE_COUNT = 50;
 export const REFINE_CONCURRENCY = 8;
+/** Wall-clock budget for all size lookups together; whatever has not answered keeps its estimate. */
+export const REFINE_BUDGET_MS = 4_000;

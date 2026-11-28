@@ -90,8 +90,8 @@ describe('chooseQuant', () => {
 		const onlyQ4 = llama8b({ Q4_K_M: 4.58 });
 		expect(chooseQuant(onlyQ4, rig(64, 24))).toMatchObject({ quant: 'Q4_K_M', verified: true });
 	});
-	it('falls back to estimates, unverified, when no sizes are known', () => {
-		expect(chooseQuant(llama8b(), rig(32, 12))).toMatchObject({ quant: 'Q8_0', verified: false, tier: 'gpu' });
+	it('without real sizes, describes Q4_K_M: what the untagged command makes Ollama load', () => {
+		expect(chooseQuant(llama8b(), rig(32, 12))).toMatchObject({ quant: 'Q4_K_M', verified: false, tier: 'gpu' });
 	});
 	it('a longer context can push a model off the GPU', () => {
 		expect(chooseQuant(llama8b(REAL), rig(32, 6), 4096).tier).toBe('gpu');

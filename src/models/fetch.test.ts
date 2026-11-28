@@ -303,4 +303,24 @@ describe('getRecommendations', () => {
 		expect(source).toBe('live');
 		expect(models[0]).toMatchObject({ modelId: 'a/Real-8B-GGUF', quantVerified: false });
 	});
+
+	it('stops waiting for size lookups after the refinement budget, keeping estimates', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout'] });
+		try {
+			vi.stubGlobal('fetch', vi.fn((url: string, init?: { signal?: AbortSignal }) => {
+				if (url.includes('gpt4all.io')) { return Promise.resolve({ ok: true, json: async () => [] }); }
+				if (url.includes('/tree/main')) {
+					// Never answers on its own; only the shared deadline can end it.
+					return new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+				}
+				return Promise.resolve({ ok: true, json: async () => [{ id: 'a/Slow-8B-GGUF', downloads: 10 }] });
+			}));
+			const pending = getRecommendations(hw);
+			await vi.advanceTimersByTimeAsync(5_000);
+			const { models } = await pending;
+			expect(models[0]).toMatchObject({ modelId: 'a/Slow-8B-GGUF', quantVerified: false });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

@@ -2,7 +2,7 @@ import type { FitTier, HardwareInfo, ModelRecommendation, ScoredModel } from './
 import {
 	CPU_RUNTIME_GB, DEFAULT_CONTEXT_TOKENS, GPU_BUFFER_GB, MAX_RESULTS, OS_RESERVE_FRACTION,
 } from './constants';
-import { DEFAULT_QUANT, MIN_RECOMMENDED_BPW, QUANT_LADDER, estimateSizeGB, kvCacheGB, quantBpw } from './quant';
+import { DEFAULT_QUANT, MIN_RECOMMENDED_BPW, estimateSizeGB, kvCacheGB, quantBpw } from './quant';
 
 const TIER_WEIGHT: Record<FitTier, number> = { gpu: 3000, hybrid: 2000, cpu: 1000, none: 0 };
 const TIER_RANK: Record<FitTier, number> = { gpu: 3, hybrid: 2, cpu: 1, none: 0 };
@@ -57,8 +57,10 @@ function candidatesFor(m: ModelRecommendation): { list: Candidate[]; verified: b
 		}));
 		return { list, verified: true };
 	}
+	// Unverified: the command carries no tag, so Ollama loads the repo's default, which is Q4_K_M
+	// when present. Advertising any other quant here would describe a file the command does not pull.
 	return {
-		list: QUANT_LADDER.map((quant) => ({ quant, sizeGB: estimateSizeGB(m.paramsB, quant), bpw: quantBpw(quant)! })),
+		list: [{ quant: DEFAULT_QUANT, sizeGB: estimateSizeGB(m.paramsB, DEFAULT_QUANT), bpw: quantBpw(DEFAULT_QUANT)! }],
 		verified: false,
 	};
 }

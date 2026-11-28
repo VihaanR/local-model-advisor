@@ -1,5 +1,5 @@
 import catalog from './catalog.json';
-import { REFINE_CONCURRENCY, REFINE_COUNT, TIMEOUT_MS, ollamaDefaultContext } from './constants';
+import { REFINE_BUDGET_MS, REFINE_CONCURRENCY, REFINE_COUNT, TIMEOUT_MS, ollamaDefaultContext } from './constants';
 import { dedupeByName } from './dedupe';
 import { HttpError, classifyFetchError } from './errors';
 import { parseParamCount } from './estimate';
@@ -150,10 +150,12 @@ export async function fetchQuantSizes(
 	return Object.keys(sizes).length > 0 ? sizes : null;
 }
 
-async function mapLimited<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+async function mapLimited<T>(
+	items: T[], limit: number, fn: (item: T) => Promise<void>, signal?: AbortSignal
+): Promise<void> {
 	let next = 0;
 	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-		while (next < items.length) {
+		while (next < items.length && !signal?.aborted) {
 			await fn(items[next++]);
 		}
 	});
@@ -174,14 +176,20 @@ async function refineTopModels(
 		.slice(0, REFINE_COUNT)
 		.map((m) => m.modelId);
 	const sizes = new Map<string, Record<string, number>>();
+	// One shared deadline: a slow tree endpoint costs the scan at most REFINE_BUDGET_MS, not a
+	// timeout per request in sequence. Aborted lookups simply keep their estimates.
+	const budget = new AbortController();
+	const timer = setTimeout(() => budget.abort(), REFINE_BUDGET_MS);
+	const deadline = budget.signal;
 	await mapLimited(targets, REFINE_CONCURRENCY, async (modelId) => {
 		try {
-			const found = await fetchQuantSizes(modelId, { token });
+			const found = await fetchQuantSizes(modelId, { token, signal: deadline });
 			if (found) { sizes.set(modelId, found); }
 		} catch {
 			// Keep the estimate.
 		}
-	});
+	}, deadline);
+	clearTimeout(timer);
 	return pool.flatMap((m) => {
 		const found = sizes.get(m.modelId);
 		if (!found) { return [m]; }
