@@ -138,7 +138,7 @@ describe('webview bundle', () => {
 
 	it('renders hardware and model rows when the host posts results', async () => {
 		const { app, post } = await runBundle();
-		post({ type: 'hardware', hardware: { cpuModel: 'AMD Ryzen 7', physicalCores: 8, ramGB: 32, gpuModel: 'RTX 3070', vramGB: 8 } });
+		post({ type: 'hardware', hardware: { cpuModel: 'AMD Ryzen 7', physicalCores: 8, ramGB: 32, gpuModel: 'RTX 3070', vramGB: 8, unifiedMemory: false } });
 		post({ type: 'models', models: [model], source: 'live' });
 
 		const text = textOf(app);

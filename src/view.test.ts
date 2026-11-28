@@ -9,7 +9,7 @@ import type { ExtensionToWebview, HardwareInfo } from './models/types';
  * `{ postMessage }` sink instead, which makes all five direct assertions.
  */
 
-const hardware: HardwareInfo = { cpuModel: 'x', physicalCores: 8, ramGB: 32, gpuModel: null, vramGB: 0 };
+const hardware: HardwareInfo = { cpuModel: 'x', physicalCores: 8, ramGB: 32, gpuModel: null, vramGB: 0, unifiedMemory: false };
 const SCANNING: ExtensionToWebview = { type: 'scanning' };
 const HARDWARE: ExtensionToWebview = { type: 'hardware', hardware };
 /** Terminal: a result actually landed, so replaying it later still tells the truth. */

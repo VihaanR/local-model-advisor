@@ -13,7 +13,7 @@ describe('deriveHardware', () => {
 				{ model: 'NVIDIA GeForce RTX 3070', vram: 8192 },
 			] },
 		});
-		expect(hw).toEqual({ cpuModel: 'AMD Ryzen 7 5800X', physicalCores: 8, ramGB: 32, gpuModel: 'NVIDIA GeForce RTX 3070', vramGB: 8 });
+		expect(hw).toEqual({ cpuModel: 'AMD Ryzen 7 5800X', physicalCores: 8, ramGB: 32, gpuModel: 'NVIDIA GeForce RTX 3070', vramGB: 8, unifiedMemory: false });
 	});
 	it('reports no GPU when only virtual adapters exist', () => {
 		const hw = deriveHardware({
@@ -24,14 +24,23 @@ describe('deriveHardware', () => {
 		expect(hw.gpuModel).toBeNull();
 		expect(hw.vramGB).toBe(0);
 	});
-	it('treats Apple silicon unified memory as ~65% usable VRAM', () => {
+	it('uses the macOS GPU wired limit on Apple silicon: 2/3 of RAM up to 36 GB', () => {
 		const hw = deriveHardware({
 			cpu: { manufacturer: 'Apple', brand: 'M3 Pro', physicalCores: 11 },
 			mem: { total: 36 * GB },
 			graphics: { controllers: [{ model: 'Apple M3 Pro', vram: null }] },
 		});
-		expect(hw.vramGB).toBeCloseTo(23.4, 1);
+		expect(hw.vramGB).toBe(24);
 		expect(hw.gpuModel).toBe('Apple M3 Pro');
+		expect(hw.unifiedMemory).toBe(true);
+	});
+	it('uses 3/4 of RAM as the GPU budget on Apple silicon above 36 GB', () => {
+		const hw = deriveHardware({
+			cpu: { manufacturer: 'Apple', brand: 'M2 Max', physicalCores: 12 },
+			mem: { total: 64 * GB },
+			graphics: { controllers: [{ model: 'Apple M2 Max', vram: null }] },
+		});
+		expect(hw.vramGB).toBe(48);
 	});
 	it('never reports unified VRAM without naming a GPU, even with no controller reported', () => {
 		const hw = deriveHardware({
@@ -50,5 +59,35 @@ describe('deriveHardware', () => {
 		});
 		expect(hw.gpuModel).toBeNull();
 		expect(hw.vramGB).toBe(0);
+	});
+	it('prefers nvidia-smi memoryTotal over the WMI vram field, which caps at 4 GB', () => {
+		const hw = deriveHardware({
+			cpu: { manufacturer: 'Intel', brand: 'i9-13900K', physicalCores: 24 },
+			mem: { total: 64 * GB },
+			graphics: { controllers: [{ model: 'NVIDIA GeForce RTX 4090', vram: 4095, memoryTotal: 24564 }] },
+		});
+		expect(hw.vramGB).toBe(24);
+		expect(hw.unifiedMemory).toBe(false);
+	});
+	it('does not count shared system memory of an integrated GPU as VRAM', () => {
+		const hw = deriveHardware({
+			cpu: { manufacturer: 'Intel', brand: 'i7-1165G7', physicalCores: 4 },
+			mem: { total: 16 * GB },
+			graphics: { controllers: [{ model: 'Intel Iris Xe Graphics', vram: 8192, vramDynamic: true }] },
+		});
+		expect(hw.vramGB).toBe(0);
+		expect(hw.gpuModel).toBe('Intel Iris Xe Graphics');
+	});
+	it('picks the discrete card over an integrated one that reports more shared memory', () => {
+		const hw = deriveHardware({
+			cpu: { manufacturer: 'AMD', brand: 'Ryzen 9 7940HS', physicalCores: 8 },
+			mem: { total: 32 * GB },
+			graphics: { controllers: [
+				{ model: 'AMD Radeon 780M', vram: 16384, vramDynamic: true },
+				{ model: 'NVIDIA GeForce RTX 4060 Laptop GPU', vram: 8188 },
+			] },
+		});
+		expect(hw.gpuModel).toBe('NVIDIA GeForce RTX 4060 Laptop GPU');
+		expect(hw.vramGB).toBe(8);
 	});
 });

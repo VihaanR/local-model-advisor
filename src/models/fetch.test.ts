@@ -3,7 +3,7 @@ import rawCatalog from './catalog.json';
 import { fetchLiveModels, loadFallbackCatalog, getRecommendations, classifyFetchError, isModelRecommendation, HttpError } from './fetch';
 import type { HardwareInfo } from './types';
 
-const hw: HardwareInfo = { cpuModel: 'x', physicalCores: 8, ramGB: 32, gpuModel: 'g', vramGB: 12 };
+const hw: HardwareInfo = { cpuModel: 'x', physicalCores: 8, ramGB: 32, gpuModel: 'g', vramGB: 12, unifiedMemory: false };
 
 afterEach(() => vi.unstubAllGlobals());
 

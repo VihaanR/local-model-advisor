@@ -6,6 +6,12 @@
   of the view.
 - **Release:** the Publish workflow now refuses an already-tagged version and
   tags `vX.Y.Z` after a successful publish.
+- **Fixed:** NVIDIA cards on Windows that WMI reports as 4 GB now use the
+  real VRAM from nvidia-smi.
+- **Fixed:** integrated GPUs no longer count shared system RAM as VRAM, which
+  could rank a model as GPU-fit on a laptop with no discrete card.
+- **Changed:** Apple silicon uses the macOS GPU memory limit (2/3 of RAM up to
+  36 GB, 3/4 above) instead of a flat 65%, and never shows HYBRID.
 - **Docs:** the README privacy section now lists the GPT4All catalog request,
   which 0.2.0 already makes.
 
