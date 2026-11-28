@@ -261,7 +261,10 @@ export async function getRecommendations(
 	const cached = readCache(opts.cache);
 	const age = cached ? Date.now() - cached.savedAt : Infinity;
 	if (cached && age < CACHE_FRESH_MS) {
-		return { models: scoreModels(prep(cached.pool), hw, contextTokens), source: 'live', contextTokens };
+		// The listing is reused, but size lookups depend on this machine and context: refine again so a
+		// repo that newly reaches the top here gets its real sizes. Already-verified rows are skipped.
+		const refined = await refineTopModels(cached.pool, hw, contextTokens, opts.token, prep);
+		return { models: scoreModels(prep(refined), hw, contextTokens), source: 'live', contextTokens };
 	}
 
 	const [hfResult, gpt4AllResult] = await Promise.allSettled([

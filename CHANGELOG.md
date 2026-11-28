@@ -26,7 +26,7 @@
   its `ollama run` command in an integrated terminal. If Ollama is running,
   models it already has are marked **installed** (checked on `127.0.0.1` only).
 - **Added: catalog cache.** The live model list is kept for 6 hours, so
-  rescans skip the network. When offline, the last fetched list (up to 30 days
+  rescans skip the catalog download. When offline, the last fetched list (up to 30 days
   old) is shown, dated, instead of the bundled catalog.
 - **Release:** the Publish workflow now refuses an already-tagged version and
   tags `vX.Y.Z` after a successful publish.

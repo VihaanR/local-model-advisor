@@ -51,7 +51,7 @@ anything about your hardware. If you set a Hugging Face token, it is sent only
 to `huggingface.co`. For the top results it also reads each repository's
 public file list on `huggingface.co`, to get real file sizes.
 
-The model list is cached on this machine for 6 hours, so rescans are instant.
+The model list is cached on this machine for 6 hours, so rescans skip the catalog download.
 When the catalog can't be reached, the last list fetched (up to 30 days old) is
 shown, and failing that, a bundled catalog.
 

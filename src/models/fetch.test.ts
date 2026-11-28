@@ -382,14 +382,29 @@ describe('getRecommendations with a pool cache', () => {
 		return { read: () => entry, write: (pool: ReturnType<typeof row>[]) => { entry = { savedAt: Date.now(), pool }; }, peek: () => entry };
 	};
 
-	it('serves a fresh cache without touching the network', async () => {
-		const fetchMock = vi.fn();
+	it('serves a fresh cache without refetching the catalogs', async () => {
+		const fetchMock = vi.fn().mockRejectedValue(new TypeError('fetch failed'));
 		vi.stubGlobal('fetch', fetchMock);
 		const cache = memoryCache({ savedAt: Date.now() - HOUR, pool: [row('Cached-8B')] });
 		const { models, source } = await getRecommendations(hw, { cache });
-		expect(fetchMock).not.toHaveBeenCalled();
+		const urls = fetchMock.mock.calls.map(([url]) => String(url));
+		expect(urls.every((u) => u.includes('/tree/main'))).toBe(true);
 		expect(source).toBe('live');
 		expect(models[0].modelId).toBe('a/Cached-8B');
+	});
+
+	it('refines a fresh cache for this machine: a repo whose small real quant now fits is looked up', async () => {
+		const GiB = 1024 ** 3;
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+			if (url.includes('/tree/main')) {
+				return { ok: true, json: async () => [{ path: 'Cached-8B-Q3_K_M.gguf', size: 3.74 * GiB }] };
+			}
+			throw new Error(`unexpected fetch ${url}`);
+		}));
+		const cache = memoryCache({ savedAt: Date.now() - HOUR, pool: [row('Cached-8B')] });
+		// Same tight machine as the live-path test: only the real Q3_K_M fits.
+		const { models } = await getRecommendations({ ...hw, ramGB: 6, vramGB: 5 }, { cache });
+		expect(models[0]).toMatchObject({ modelId: 'a/Cached-8B', quant: 'Q3_K_M', quantVerified: true, tier: 'gpu' });
 	});
 
 	it('refetches a stale cache and stores the new pool', async () => {
