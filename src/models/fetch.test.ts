@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import rawCatalog from './catalog.json';
-import { fetchLiveModels, loadFallbackCatalog, getRecommendations, classifyFetchError, isModelRecommendation, resolveParamsB, HttpError } from './fetch';
+import { assumeTrainedContext, fetchLiveModels, loadFallbackCatalog, getRecommendations, classifyFetchError, isModelRecommendation, resolveParamsB, HttpError } from './fetch';
 import type { HardwareInfo } from './types';
 
 const hw: HardwareInfo = { cpuModel: 'x', physicalCores: 8, ramGB: 32, gpuModel: 'g', vramGB: 12, unifiedMemory: false };
@@ -189,6 +189,14 @@ describe('isModelRecommendation', () => {
 	});
 });
 
+describe('assumeTrainedContext', () => {
+	it('caps only rows with no trained-context metadata', () => {
+		const rows = loadFallbackCatalog().slice(0, 2);
+		const out = assumeTrainedContext([{ ...rows[0], maxContextTokens: 131_072 }, { ...rows[1], maxContextTokens: undefined }]);
+		expect(out.map((m) => m.maxContextTokens)).toEqual([131_072, 32_768]);
+	});
+});
+
 describe('getRecommendations', () => {
 	it("sizes for Ollama's default context on this machine unless one is given", async () => {
 		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
@@ -196,6 +204,15 @@ describe('getRecommendations', () => {
 		expect((await getRecommendations({ ...hw, vramGB: 24 })).contextTokens).toBe(32_768);
 		expect((await getRecommendations({ ...hw, vramGB: 24 }, { contextTokens: 8192 })).contextTokens).toBe(8192);
 		expect((await getRecommendations({ ...hw, vramGB: 24 }, { contextTokens: 0 })).contextTokens).toBe(32_768);
+	});
+	it('auto context on a 48 GB GPU does not charge metadata-free rows the full 256k cache', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+		const big: HardwareInfo = { ...hw, ramGB: 128, vramGB: 48 };
+		const auto = await getRecommendations(big);
+		const explicit = await getRecommendations(big, { contextTokens: 262_144 });
+		expect(auto.contextTokens).toBe(262_144);
+		expect(auto.models.filter((m) => m.tier === 'gpu').length)
+			.toBeGreaterThan(explicit.models.filter((m) => m.tier === 'gpu').length);
 	});
 	it('falls back to the bundled catalog when the network fails', async () => {
 		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));

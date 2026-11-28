@@ -16,6 +16,12 @@ export function ollamaDefaultContext(vramGB: number): number {
 	if (vramGB >= 23.5) { return 32_768; }
 	return DEFAULT_CONTEXT_TOKENS;
 }
+/**
+ * Trained context assumed for a row with no metadata (bundled catalog, GPT4All) when the context is
+ * automatic. Ollama caps the auto context at the GGUF's trained length, which for those older models
+ * is rarely above 32k; charging them the full 256k would drop models that fit.
+ */
+export const UNKNOWN_TRAINED_CONTEXT = 32_768;
 export const TIMEOUT_MS = 10_000;        // network timeout for any live catalog source
 
 // The live pool is ~318 usable models after filtering and de-duplication, so this is a safety rail

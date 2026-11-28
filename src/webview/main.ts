@@ -179,7 +179,8 @@ function renderResults(): void {
 
 	app.append(el('div', 'footnote',
 		'Each row picks the best quantization that fits: up to Q8_0 on GPU, Q4_K_M otherwise. Sizes are real file ' +
-		'sizes where Hugging Face lists them; ~ marks an estimate. Memory includes the KV cache for a ' +
+		'sizes where Hugging Face lists them; ~ marks an estimate, and Q4_K_M? means the repo\'s files were not ' +
+		'checked, so Ollama loads its default quant (usually Q4_K_M). Memory includes the KV cache for a ' +
 		`${state.contextTokens.toLocaleString()}-token context (setting: localModelAdvisor.contextLength). ` +
 		'GPU TURBO = fully fits in VRAM. HYBRID = partial GPU offload. CPU OK = fits in system RAM.'));
 	app.append(scanButton('Rescan'));
@@ -228,8 +229,14 @@ function modelRow(m: ScoredModel, rank: number, indexOnPage: number): HTMLElemen
 	name.addEventListener('click', () => vscode.postMessage({ type: 'openExternal', url: m.hfUrl }));
 	main.append(name);
 	const approx = m.quantVerified ? '' : '~';
-	main.append(el('div', 'model-meta',
-		`${m.paramsB}B params · ${m.quant} · ${approx}${m.estimatedSizeGB} GB · needs ${m.minRamGB} GB RAM`));
+	// Unverified: the untagged command loads the repo's default file, usually but not always Q4_K_M.
+	const quantLabel = m.quantVerified ? m.quant : `${m.quant}?`;
+	const sizeMeta = el('div', 'model-meta',
+		`${m.paramsB}B params · ${quantLabel} · ${approx}${m.estimatedSizeGB} GB · needs ${m.minRamGB} GB RAM`);
+	if (!m.quantVerified) {
+		sizeMeta.title = `Estimated as ${m.quant}: file sizes for this repo were not checked, and Ollama loads its default quant.`;
+	}
+	main.append(sizeMeta);
 	main.append(el('div', 'model-meta',
 		`${m.family} · ${m.company} · ${PROVIDER_LABEL[m.provider]} · ${m.downloads.toLocaleString()} downloads`));
 	row.append(main);

@@ -1,5 +1,7 @@
 import catalog from './catalog.json';
-import { REFINE_BUDGET_MS, REFINE_CONCURRENCY, REFINE_COUNT, TIMEOUT_MS, ollamaDefaultContext } from './constants';
+import {
+	REFINE_BUDGET_MS, REFINE_CONCURRENCY, REFINE_COUNT, TIMEOUT_MS, UNKNOWN_TRAINED_CONTEXT, ollamaDefaultContext,
+} from './constants';
 import { dedupeByName } from './dedupe';
 import { HttpError, classifyFetchError } from './errors';
 import { parseParamCount } from './estimate';
@@ -172,14 +174,15 @@ async function mapLimited<T>(
  * only improve accuracy, never cost the user a result.
  */
 async function refineTopModels(
-	pool: ModelRecommendation[], hw: HardwareInfo, contextTokens: number, token?: string
+	pool: ModelRecommendation[], hw: HardwareInfo, contextTokens: number, token?: string,
+	prep: (pool: ModelRecommendation[]) => ModelRecommendation[] = (p) => p
 ): Promise<ModelRecommendation[]> {
 	// Pick targets as if every ladder quant existed. Ranking the rows as scored (Q4_K_M only while
 	// unverified) would drop a model whose Q4_K_M misses but whose real Q3_K_M fits, before its
 	// lookup could discover that.
 	const optimistic = pool.map((m) => (m.quantSizesGB ? m : { ...m, quantSizesGB: ladderEstimates(m.paramsB) }));
 	const unverified = new Set(pool.filter((m) => !m.quantSizesGB).map((m) => m.modelId));
-	const targets = scoreModels(optimistic, hw, contextTokens)
+	const targets = scoreModels(prep(optimistic), hw, contextTokens)
 		.filter((m) => m.provider === 'huggingface' && unverified.has(m.modelId))
 		.slice(0, REFINE_COUNT)
 		.map((m) => m.modelId);
@@ -206,12 +209,24 @@ async function refineTopModels(
 	});
 }
 
+/**
+ * For the automatic context only: give rows with no trained-context metadata the conservative
+ * `UNKNOWN_TRAINED_CONTEXT`, as Ollama would cap them. An explicit setting is honoured as asked.
+ */
+export function assumeTrainedContext(pool: ModelRecommendation[]): ModelRecommendation[] {
+	return pool.map((m) => (m.maxContextTokens && m.maxContextTokens > 0
+		? m
+		: { ...m, maxContextTokens: UNKNOWN_TRAINED_CONTEXT }));
+}
+
 export async function getRecommendations(
 	hw: HardwareInfo,
 	opts: { token?: string; contextTokens?: number } = {}
 ): Promise<{ models: ScoredModel[]; source: CatalogSource; reason?: FetchFailureReason; contextTokens: number }> {
 	// No explicit context (or the "auto" setting): size for what `ollama run` will allocate here.
-	const contextTokens = opts.contextTokens && opts.contextTokens > 0 ? opts.contextTokens : ollamaDefaultContext(hw.vramGB);
+	const auto = !(opts.contextTokens && opts.contextTokens > 0);
+	const contextTokens = auto ? ollamaDefaultContext(hw.vramGB) : opts.contextTokens!;
+	const prep = auto ? assumeTrainedContext : (pool: ModelRecommendation[]) => pool;
 	const [hfResult, gpt4AllResult] = await Promise.allSettled([
 		fetchLiveModels({ token: opts.token }),
 		fetchGpt4AllModels(),
@@ -223,11 +238,11 @@ export async function getRecommendations(
 	];
 
 	if (live.length > 0) {
-		const refined = await refineTopModels(dedupeByName(live), hw, contextTokens, opts.token);
-		return { models: scoreModels(refined, hw, contextTokens), source: 'live', contextTokens };
+		const refined = await refineTopModels(dedupeByName(live), hw, contextTokens, opts.token, prep);
+		return { models: scoreModels(prep(refined), hw, contextTokens), source: 'live', contextTokens };
 	}
 
-	const fallback = scoreModels(loadFallbackCatalog(), hw, contextTokens);
+	const fallback = scoreModels(prep(loadFallbackCatalog()), hw, contextTokens);
 	// Both sources answering successfully with nothing usable is an upstream/index problem —
 	// reporting it as a network failure would blame the user's connection for someone else's bug.
 	const bothAnswered = hfResult.status === 'fulfilled' && gpt4AllResult.status === 'fulfilled';
