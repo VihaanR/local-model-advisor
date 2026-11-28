@@ -5,7 +5,7 @@ import type {
 	ExtensionToWebview, FitTier, ModelProvider, ScoredModel, WebviewToExtension,
 } from '../models/types';
 import { ELLIPSIS, pageCount, pageItems, pageNumbers } from './paginate';
-import { applyUiAction, reduce, initialState, fallbackBannerText, type UiAction, type WebviewState } from './state';
+import { applyUiAction, reduce, initialState, sourceBannerText, type UiAction, type WebviewState } from './state';
 
 declare function acquireVsCodeApi(): { postMessage(msg: WebviewToExtension): void };
 const vscode = acquireVsCodeApi();
@@ -146,8 +146,9 @@ function renderResults(): void {
 	app.replaceChildren(header());
 	if (state.hardware) { app.append(hardwareGrid()); }
 
-	if (state.source === 'fallback') {
-		app.append(el('div', 'banner', fallbackBannerText(state.reason)));
+	const bannerText = sourceBannerText(state.source, state.reason, state.cachedAt);
+	if (bannerText) {
+		app.append(el('div', 'banner', bannerText));
 	}
 
 	app.append(filterChips());
@@ -230,6 +231,9 @@ function modelRow(m: ScoredModel, rank: number, indexOnPage: number): HTMLElemen
 	name.title = `Open ${m.modelId} on Hugging Face`;
 	name.addEventListener('click', () => vscode.postMessage({ type: 'openExternal', url: m.hfUrl }));
 	main.append(name);
+	if (m.installed) {
+		main.append(el('span', 'installed-tag', 'installed'));
+	}
 	const approx = m.quantVerified ? '' : '~';
 	// Unverified: the untagged command loads the repo's default file, usually but not always Q4_K_M.
 	const quantLabel = m.quantVerified ? m.quant : `${m.quant}?`;
@@ -257,6 +261,11 @@ function modelRow(m: ScoredModel, rank: number, indexOnPage: number): HTMLElemen
 	copy.setAttribute('aria-label', `Copy ollama run command for ${m.modelId}`);
 	copy.addEventListener('click', () => vscode.postMessage({ type: 'copy', text: command }));
 	actions.append(copy);
+	const run = el('button', 'copy-btn run-btn', m.installed ? '▶ run' : '▶ pull & run');
+	run.title = `Run in terminal: ${command}`;
+	run.setAttribute('aria-label', `Run ${m.modelId} in an Ollama terminal`);
+	run.addEventListener('click', () => vscode.postMessage({ type: 'runInTerminal', text: command }));
+	actions.append(run);
 	row.append(actions);
 
 	return row;

@@ -23,8 +23,9 @@ Each recommendation ships with a one-click `ollama run hf.co/<model>` command.
    - **Sort** by Recommended, params (↓/↑), downloads, size, name, source site,
      company of origin, or model family.
    - **Page** through every model that fits, 25 at a time — there is no top-N cut.
-   - Click a model name to open its Hugging Face page, or **⧉ ollama run** to
-     copy its command.
+   - Click a model name to open its Hugging Face page, **⧉ ollama run** to
+     copy its command, or **▶ pull & run** to run it in an integrated terminal.
+     Models Ollama already has are marked **installed**.
 
 The command palette still works: **Local Model Advisor: Scan Hardware &
 Recommend Models** focuses the sidebar and starts a scan.
@@ -47,8 +48,15 @@ Hardware details never leave your machine. Each scan makes two public,
 read-only catalog requests: the model listing from `huggingface.co`, and the
 GPT4All catalog from `gpt4all.io/models/models3.json`. Neither request includes
 anything about your hardware. If you set a Hugging Face token, it is sent only
-to `huggingface.co`. When both requests fail, a bundled catalog is used
-instead.
+to `huggingface.co`. For the top results it also reads each repository's
+public file list on `huggingface.co`, to get real file sizes.
+
+The model list is cached on this machine for 6 hours, so rescans are instant.
+When the catalog can't be reached, the last list fetched (up to 30 days old) is
+shown, and failing that, a bundled catalog.
+
+If Ollama is running, the advisor asks it, on `127.0.0.1` only, which models
+you have already pulled, and marks them as installed.
 
 ## How sizes are estimated
 

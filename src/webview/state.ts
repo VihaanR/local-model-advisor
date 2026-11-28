@@ -19,6 +19,8 @@ export interface WebviewState {
 	page: number;
 	/** Context length the host sized the KV cache for; shown in the footnote. */
 	contextTokens: number;
+	/** When `source` is `cached`: epoch ms the shown pool was fetched. */
+	cachedAt?: number;
 }
 
 export const initialState: WebviewState = {
@@ -58,6 +60,7 @@ export function reduce(state: WebviewState, message: ExtensionToWebview): Webvie
 				...state, status: 'results', models: message.models, source: message.source,
 				reason: message.reason, scanning: false,
 				contextTokens: message.contextTokens ?? DEFAULT_CONTEXT_TOKENS,
+				cachedAt: message.cachedAt,
 				page: Math.min(state.page, Math.max(1, pageCount(message.models.length, PAGE_SIZE))),
 			};
 		case 'error':
@@ -76,6 +79,18 @@ export function applyUiAction(state: WebviewState, action: UiAction): WebviewSta
 		case 'setPage':
 			return { ...state, page: Math.max(1, action.page) };
 	}
+}
+
+/** Banner for results that are not a fresh live fetch, or null for live results. */
+export function sourceBannerText(source: CatalogSource, reason?: FetchFailureReason, cachedAt?: number): string | null {
+	if (source === 'live') {
+		return null;
+	}
+	if (source === 'cached') {
+		const when = cachedAt ? new Date(cachedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : 'an earlier scan';
+		return `Model index unreachable — showing the list from ${when}.`;
+	}
+	return fallbackBannerText(reason);
 }
 
 export function fallbackBannerText(reason?: FetchFailureReason): string {

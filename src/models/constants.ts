@@ -34,3 +34,6 @@ export const REFINE_COUNT = 50;
 export const REFINE_CONCURRENCY = 8;
 /** Wall-clock budget for all size lookups together; whatever has not answered keeps its estimate. */
 export const REFINE_BUDGET_MS = 4_000;
+
+export const CACHE_FRESH_MS = 6 * 3_600_000;       // reuse the live pool without refetching
+export const CACHE_MAX_AGE_MS = 30 * 24 * 3_600_000; // oldest pool still shown when offline
