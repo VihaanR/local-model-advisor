@@ -14,6 +14,14 @@
   and the new `localModelAdvisor.contextLength` setting, replacing the fixed
   0.8 GB / 2 GB allowances. The default matches Ollama's own VRAM-based
   default context (4k / 32k / 256k), capped at each model's trained maximum.
+- **Changed: ranking favours capability, not popularity.** The top pick used
+  to be the most-downloaded model that fit, usually a 1B to 3B model even on a
+  24 GB GPU. Within a tier, results now rank by model size (MoE judged by its
+  effective size), with popularity as a tiebreak and a speed penalty for big
+  models running off the GPU.
+- **Changed: HYBRID shows how much runs on the GPU** (`HYBRID 62%`), and needs
+  at least 25% on the GPU. A model that fits VRAM and RAM combined, but not RAM
+  alone, is now offered instead of dropped.
 - **Release:** the Publish workflow now refuses an already-tagged version and
   tags `vX.Y.Z` after a successful publish.
 - **Fixed:** NVIDIA cards on Windows that WMI reports as 4 GB now use the

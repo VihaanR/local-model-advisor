@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { MAX_RESULTS } from './constants';
-import { chooseQuant, classifyFit, effectiveContext, scoreModels } from './score';
+import { chooseQuant, classifyFit, effectiveContext, gpuFraction, scoreModels } from './score';
 import { ollamaDefaultContext } from './constants';
+import { parseActiveParamCount } from './estimate';
+import { QUANT_LADDER, estimateSizeGB } from './quant';
 import type { HardwareInfo, ModelRecommendation } from './types';
 
 const rig = (ramGB: number, vramGB: number): HardwareInfo => ({
@@ -18,8 +20,17 @@ describe('classifyFit', () => {
 	it('gpu when model + context headroom fits in VRAM', () => {
 		expect(classifyFit(6, rig(16, 8))).toBe('gpu');
 	});
-	it('hybrid when it overflows VRAM but fits RAM and VRAM >= 4GB', () => {
+	it('hybrid when it overflows VRAM but a meaningful share (>= 25%) still lands on the GPU', () => {
 		expect(classifyFit(10, rig(16, 8))).toBe('hybrid');
+	});
+	it('not hybrid when only a sliver fits on the GPU: that runs at CPU speed', () => {
+		// 40 GB on a 4 GB card: under 10% offloaded.
+		expect(classifyFit(40, rig(64, 4))).toBe('cpu');
+	});
+	it('runs a model that fits RAM and VRAM combined but not RAM alone', () => {
+		// 14 GB model, 12 GB usable RAM: CPU alone fails, but 7.5 GB offloads to an 8 GB card.
+		expect(classifyFit(14, rig(16, 0))).toBe('none');
+		expect(classifyFit(14, rig(16, 8))).toBe('hybrid');
 	});
 	it('cpu when no usable GPU but fits in 75% of RAM with 1 GB runtime overhead', () => {
 		expect(classifyFit(9, rig(16, 0))).toBe('cpu');
@@ -116,5 +127,78 @@ describe('context sizing', () => {
 		const long: ModelRecommendation = { ...short, maxContextTokens: undefined };
 		expect(chooseQuant(short, rig(32, 6), 32_768).tier).toBe('gpu');
 		expect(chooseQuant(long, rig(32, 6), 32_768).tier).not.toBe('gpu');
+	});
+});
+
+describe('gpuFraction', () => {
+	it('is 1 when everything fits and 0 with no GPU', () => {
+		expect(gpuFraction(4, rig(16, 8))).toBe(1);
+		expect(gpuFraction(4, rig(16, 0))).toBe(0);
+	});
+	it('is the share of weights and cache that fit in VRAM after compute buffers', () => {
+		expect(gpuFraction(10, rig(16, 8))).toBeCloseTo(0.75, 5);
+	});
+});
+
+describe('parseActiveParamCount', () => {
+	it('reads the active size of an MoE name', () => {
+		expect(parseActiveParamCount('Qwen/Qwen3-30B-A3B-GGUF')).toBe(3);
+		expect(parseActiveParamCount('x/gpt-oss-20b')).toBeNull();
+	});
+});
+
+/**
+ * Golden profiles: the question these answer is "is the top pick sensible for this machine",
+ * which the formula tests above cannot catch. The old ranking failed every GPU profile here by
+ * putting the most-downloaded 1B to 3B model first.
+ */
+describe('ranking on real hardware profiles', () => {
+	const pool: ModelRecommendation[] = [
+		['Llama-3.2-1B-Instruct', 1.2, 5_000_000],
+		['Llama-3.2-3B-Instruct', 3.2, 4_000_000],
+		['Llama-3.1-8B-Instruct', 8, 3_000_000],
+		['Qwen2.5-14B-Instruct', 14.8, 1_000_000],
+		['Qwen2.5-32B-Instruct', 32.8, 800_000],
+		['Llama-3.3-70B-Instruct', 70.6, 500_000],
+		['Qwen3-30B-A3B-Instruct', 30.5, 2_000_000],
+	].map(([name, paramsB, downloads]) => ({
+		...model(name as string, 0, downloads as number),
+		paramsB: paramsB as number,
+		modelId: `test/${name}`,
+		// Verified sizes, as the top repos get after the tree lookup: lets every ladder quant compete.
+		quantSizesGB: Object.fromEntries(QUANT_LADDER.map((q) => [q, estimateSizeGB(paramsB as number, q)])),
+	}));
+	const top = (hw: HardwareInfo) => scoreModels(pool, hw).map((m) => m.name);
+	const mac = (ramGB: number, vramGB: number): HardwareInfo => ({ ...rig(ramGB, vramGB), unifiedMemory: true });
+
+	it('8 GB laptop, no GPU: an 8B at a lean quant, nothing bigger', () => {
+		const out = scoreModels(pool, rig(8, 0));
+		expect(out[0]).toMatchObject({ name: 'Llama-3.1-8B-Instruct', quant: 'IQ4_XS', tier: 'cpu' });
+		expect(out.map((m) => m.name)).not.toContain('Qwen2.5-14B-Instruct');
+	});
+	it('16 GB M2 (10.7 GB GPU budget): a 14B on the GPU, not a 1B', () => {
+		expect(top(mac(16, 10.7))[0]).toBe('Qwen2.5-14B-Instruct');
+	});
+	it('RTX 3060 12 GB + 32 GB RAM: a 14B fully on the GPU', () => {
+		expect(top(rig(32, 12))[0]).toBe('Qwen2.5-14B-Instruct');
+	});
+	it('RTX 4090 24 GB + 64 GB RAM: a 32B fully on the GPU', () => {
+		const out = top(rig(64, 24));
+		expect(out[0]).toBe('Qwen2.5-32B-Instruct');
+		expect(out).toContain('Llama-3.3-70B-Instruct'); // still offered, as HYBRID
+	});
+	it("RTX 4090 at Ollama's auto context (32k): the 32B still leads, at a leaner quant", () => {
+		const out = scoreModels(pool, rig(64, 24), ollamaDefaultContext(24));
+		expect(out[0]).toMatchObject({ name: 'Qwen2.5-32B-Instruct', tier: 'gpu' });
+	});
+	it('64 GB RAM, no GPU: the MoE first (3B active is fast on CPU), and a 70B below a 14B', () => {
+		const out = top(rig(64, 0));
+		expect(out[0]).toBe('Qwen3-30B-A3B-Instruct');
+		expect(out.indexOf('Qwen2.5-14B-Instruct')).toBeLessThan(out.indexOf('Llama-3.3-70B-Instruct'));
+	});
+	it('GPU tier always outranks HYBRID and CPU, whatever the size', () => {
+		const out = scoreModels(pool, rig(64, 24));
+		const firstNonGpu = out.findIndex((m) => m.tier !== 'gpu');
+		expect(out.slice(firstNonGpu).every((m) => m.tier !== 'gpu')).toBe(true);
 	});
 });
