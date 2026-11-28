@@ -20,6 +20,8 @@ export interface ModelRecommendation {
 	/** Q4_K_M estimate on the raw row; on a `ScoredModel`, the size of the chosen quant. */
 	estimatedSizeGB: number;
 	minRamGB: number;
+	/** The model's trained context length; Ollama never allocates more than this. */
+	maxContextTokens?: number;
 	/** Real file size per quant (GiB), when the repo listing or catalog provides it. */
 	quantSizesGB?: Record<string, number>;
 	downloads: number;

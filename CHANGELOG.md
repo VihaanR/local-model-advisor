@@ -12,7 +12,8 @@
   no GGUF weights are dropped.
 - **Changed:** memory estimates include a KV cache that scales with model size
   and the new `localModelAdvisor.contextLength` setting, replacing the fixed
-  0.8 GB / 2 GB allowances.
+  0.8 GB / 2 GB allowances. The default matches Ollama's own VRAM-based
+  default context (4k / 32k / 256k), capped at each model's trained maximum.
 - **Release:** the Publish workflow now refuses an already-tagged version and
   tags `vX.Y.Z` after a successful publish.
 - **Fixed:** NVIDIA cards on Windows that WMI reports as 4 GB now use the

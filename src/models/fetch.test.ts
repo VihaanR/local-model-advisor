@@ -36,6 +36,12 @@ describe('fetchLiveModels', () => {
 		expect(out).toHaveLength(1);
 		expect(out[0].paramsB).toBe(3.8);
 	});
+	it("keeps the model's trained context length from the metadata", async () => {
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+			ok: true, json: async () => [{ id: 'a/Llama-3.1-8B-GGUF', gguf: { total: 8.03e9, context_length: 131072 } }],
+		}));
+		expect((await fetchLiveModels())[0].maxContextTokens).toBe(131072);
+	});
 	it('asks the listing for GGUF metadata', async () => {
 		const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
 		vi.stubGlobal('fetch', fetchMock);
@@ -184,6 +190,13 @@ describe('isModelRecommendation', () => {
 });
 
 describe('getRecommendations', () => {
+	it("sizes for Ollama's default context on this machine unless one is given", async () => {
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+		expect((await getRecommendations(hw)).contextTokens).toBe(4096);
+		expect((await getRecommendations({ ...hw, vramGB: 24 })).contextTokens).toBe(32_768);
+		expect((await getRecommendations({ ...hw, vramGB: 24 }, { contextTokens: 8192 })).contextTokens).toBe(8192);
+		expect((await getRecommendations({ ...hw, vramGB: 24 }, { contextTokens: 0 })).contextTokens).toBe(32_768);
+	});
 	it('falls back to the bundled catalog when the network fails', async () => {
 		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
 		const { models, source } = await getRecommendations(hw);

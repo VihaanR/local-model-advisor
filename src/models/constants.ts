@@ -1,8 +1,21 @@
 export const GPU_BUFFER_GB = 0.5;        // llama.cpp compute buffers on the GPU, on top of weights + KV cache
 export const CPU_RUNTIME_GB = 1;         // runtime + compute buffers when running from system RAM
 export const OS_RESERVE_FRACTION = 0.25; // leave a quarter of RAM to the OS
-export const DEFAULT_CONTEXT_TOKENS = 4096; // what `ollama run` allocates unless told otherwise
-export const CONTEXT_CHOICES = [2048, 4096, 8192, 16384, 32768] as const;
+export const DEFAULT_CONTEXT_TOKENS = 4096; // Ollama's default below 24 GiB of VRAM
+/** Setting value meaning "size for whatever context `ollama run` would pick on this machine". */
+export const AUTO_CONTEXT = 0;
+export const CONTEXT_CHOICES = [AUTO_CONTEXT, 2048, 4096, 8192, 16384, 32768, 65536, 131072] as const;
+
+/**
+ * Ollama's default context by VRAM (docs/context-length.mdx, checked 2026-11-28): 4k below 24 GiB,
+ * 32k from 24 to 48 GiB, 256k at 48 GiB and up. Ollama then caps it at the model's trained context.
+ * The thresholds allow half a GiB of slack: a "24 GB" card reports ~23.99 GiB.
+ */
+export function ollamaDefaultContext(vramGB: number): number {
+	if (vramGB >= 47.5) { return 262_144; }
+	if (vramGB >= 23.5) { return 32_768; }
+	return DEFAULT_CONTEXT_TOKENS;
+}
 export const TIMEOUT_MS = 10_000;        // network timeout for any live catalog source
 
 // The live pool is ~318 usable models after filtering and de-duplication, so this is a safety rail

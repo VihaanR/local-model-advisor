@@ -52,14 +52,27 @@
         "localModelAdvisor.contextLength": {
           "type": "number",
           "enum": [
+            0,
             2048,
             4096,
             8192,
             16384,
-            32768
+            32768,
+            65536,
+            131072
           ],
-          "default": 4096,
-          "markdownDescription": "Context window (tokens) to size the KV cache for. `ollama run` uses 4096 unless you raise `num_ctx`; longer contexts need more memory and can move a model to a lower tier."
+          "enumItemLabels": [
+            "Auto (match Ollama)",
+            "2k",
+            "4k",
+            "8k",
+            "16k",
+            "32k",
+            "64k",
+            "128k"
+          ],
+          "default": 0,
+          "markdownDescription": "Context window (tokens) to size the KV cache for. **Auto** matches what `ollama run` allocates by default: 4k below 24 GB of VRAM, 32k from 24 GB, 256k from 48 GB, capped at each model's own maximum. Longer contexts need more memory and can move a model to a lower tier."
         }
       }
     },

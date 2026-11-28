@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { MAX_RESULTS } from './constants';
-import { chooseQuant, classifyFit, scoreModels } from './score';
+import { chooseQuant, classifyFit, effectiveContext, scoreModels } from './score';
+import { ollamaDefaultContext } from './constants';
 import type { HardwareInfo, ModelRecommendation } from './types';
 
 const rig = (ramGB: number, vramGB: number): HardwareInfo => ({
@@ -95,5 +96,25 @@ describe('chooseQuant', () => {
 	it('a longer context can push a model off the GPU', () => {
 		expect(chooseQuant(llama8b(REAL), rig(32, 6), 4096).tier).toBe('gpu');
 		expect(chooseQuant(llama8b(REAL), rig(32, 6), 32768).tier).toBe('hybrid');
+	});
+});
+
+describe('context sizing', () => {
+	it("matches Ollama's VRAM-based default context", () => {
+		expect(ollamaDefaultContext(0)).toBe(4096);
+		expect(ollamaDefaultContext(12)).toBe(4096);
+		expect(ollamaDefaultContext(24)).toBe(32_768);   // a "24 GB" card reports ~23.99 GiB
+		expect(ollamaDefaultContext(23.99)).toBe(32_768);
+		expect(ollamaDefaultContext(48)).toBe(262_144);
+	});
+	it("caps the context at the model's trained maximum, as Ollama does", () => {
+		expect(effectiveContext({ maxContextTokens: 8192 }, 32_768)).toBe(8192);
+		expect(effectiveContext({}, 32_768)).toBe(32_768);
+	});
+	it('a short-context model is not penalised for a long requested context', () => {
+		const short: ModelRecommendation = { ...model('short-8b', 4.6, 1), paramsB: 8, maxContextTokens: 4096 };
+		const long: ModelRecommendation = { ...short, maxContextTokens: undefined };
+		expect(chooseQuant(short, rig(32, 6), 32_768).tier).toBe('gpu');
+		expect(chooseQuant(long, rig(32, 6), 32_768).tier).not.toBe('gpu');
 	});
 });

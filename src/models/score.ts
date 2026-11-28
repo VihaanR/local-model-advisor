@@ -70,7 +70,7 @@ function candidatesFor(m: ModelRecommendation): { list: Candidate[]; verified: b
 export function chooseQuant(
 	m: ModelRecommendation, hw: HardwareInfo, contextTokens = DEFAULT_CONTEXT_TOKENS
 ): QuantChoice {
-	const kvGB = kvCacheGB(m.paramsB, contextTokens);
+	const kvGB = kvCacheGB(m.paramsB, effectiveContext(m, contextTokens));
 	const { list, verified } = candidatesFor(m);
 	const usable = list
 		.filter((c) => c.bpw >= MIN_RECOMMENDED_BPW && c.bpw <= MAX_BPW + 0.01)
@@ -95,6 +95,11 @@ export function chooseQuant(
 	return { quant: pick.quant, sizeGB: pick.sizeGB, verified, tier: best, kvGB };
 }
 
+/** The context actually allocated: the requested one, capped at the model's trained maximum. */
+export function effectiveContext(m: Pick<ModelRecommendation, 'maxContextTokens'>, contextTokens: number): number {
+	return m.maxContextTokens && m.maxContextTokens > 0 ? Math.min(contextTokens, m.maxContextTokens) : contextTokens;
+}
+
 /** RAM a model needs to run from system memory, with the OS reserve added back. */
 export function minRamGB(sizeGB: number, paramsB: number, contextTokens = DEFAULT_CONTEXT_TOKENS): number {
 	return Math.ceil((sizeGB + kvCacheGB(paramsB, contextTokens) + CPU_RUNTIME_GB) / (1 - OS_RESERVE_FRACTION));
@@ -113,7 +118,7 @@ export function scoreModels(
 				quant: choice.quant,
 				quantVerified: choice.verified,
 				estimatedSizeGB: choice.sizeGB,
-				minRamGB: minRamGB(choice.sizeGB, m.paramsB, contextTokens),
+				minRamGB: minRamGB(choice.sizeGB, m.paramsB, effectiveContext(m, contextTokens)),
 			};
 		})
 		.filter((m) => m.tier !== 'none')

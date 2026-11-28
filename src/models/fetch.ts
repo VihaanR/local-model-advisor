@@ -1,5 +1,5 @@
 import catalog from './catalog.json';
-import { DEFAULT_CONTEXT_TOKENS, REFINE_CONCURRENCY, REFINE_COUNT, TIMEOUT_MS } from './constants';
+import { REFINE_CONCURRENCY, REFINE_COUNT, TIMEOUT_MS, ollamaDefaultContext } from './constants';
 import { dedupeByName } from './dedupe';
 import { HttpError, classifyFetchError } from './errors';
 import { parseParamCount } from './estimate';
@@ -26,7 +26,7 @@ interface HfRow {
 	likes?: number;
 	/** Already present in the default listing response — resolving lineage costs no extra request. */
 	tags?: string[];
-	gguf?: { total?: number };
+	gguf?: { total?: number; context_length?: number };
 }
 
 /**
@@ -80,6 +80,7 @@ export async function fetchLiveModels(
 			paramsB,
 			estimatedSizeGB: sizeGB,
 			minRamGB: minRamGB(sizeGB, paramsB),
+			...(row.gguf?.context_length ? { maxContextTokens: row.gguf.context_length } : {}),
 			downloads: row.downloads ?? 0,
 			likes: row.likes ?? 0,
 			hfUrl: `https://huggingface.co/${modelId}`,
@@ -192,8 +193,9 @@ async function refineTopModels(
 export async function getRecommendations(
 	hw: HardwareInfo,
 	opts: { token?: string; contextTokens?: number } = {}
-): Promise<{ models: ScoredModel[]; source: CatalogSource; reason?: FetchFailureReason }> {
-	const contextTokens = opts.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
+): Promise<{ models: ScoredModel[]; source: CatalogSource; reason?: FetchFailureReason; contextTokens: number }> {
+	// No explicit context (or the "auto" setting): size for what `ollama run` will allocate here.
+	const contextTokens = opts.contextTokens && opts.contextTokens > 0 ? opts.contextTokens : ollamaDefaultContext(hw.vramGB);
 	const [hfResult, gpt4AllResult] = await Promise.allSettled([
 		fetchLiveModels({ token: opts.token }),
 		fetchGpt4AllModels(),
@@ -206,7 +208,7 @@ export async function getRecommendations(
 
 	if (live.length > 0) {
 		const refined = await refineTopModels(dedupeByName(live), hw, contextTokens, opts.token);
-		return { models: scoreModels(refined, hw, contextTokens), source: 'live' };
+		return { models: scoreModels(refined, hw, contextTokens), source: 'live', contextTokens };
 	}
 
 	const fallback = scoreModels(loadFallbackCatalog(), hw, contextTokens);
@@ -214,9 +216,9 @@ export async function getRecommendations(
 	// reporting it as a network failure would blame the user's connection for someone else's bug.
 	const bothAnswered = hfResult.status === 'fulfilled' && gpt4AllResult.status === 'fulfilled';
 	if (bothAnswered) {
-		return { models: fallback, source: 'fallback', reason: 'empty' };
+		return { models: fallback, source: 'fallback', reason: 'empty', contextTokens };
 	}
 
 	const primaryError = hfResult.status === 'rejected' ? hfResult.reason : (gpt4AllResult as PromiseRejectedResult).reason;
-	return { models: fallback, source: 'fallback', reason: classifyFetchError(primaryError) };
+	return { models: fallback, source: 'fallback', reason: classifyFetchError(primaryError), contextTokens };
 }

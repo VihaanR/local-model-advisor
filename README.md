@@ -63,7 +63,8 @@ Quants below ~3.5 bits per weight (Q2 and lower) are never offered.
   results. When a size is estimated instead, it is marked with `~`, and the
   copied command leaves the quant tag off, so Ollama picks the repo's default.
 - **Memory needed** includes the KV cache for the context length in the
-  `localModelAdvisor.contextLength` setting (4096 tokens by default, which is
-  what `ollama run` uses).
+  `localModelAdvisor.contextLength` setting. By default it matches what
+  `ollama run` allocates on your machine: 4k tokens below 24 GB of VRAM, 32k
+  from 24 GB, 256k from 48 GB, capped at each model's own maximum.
 
 Reported VRAM can still be wrong on some drivers. Treat tiers as guidance.
