@@ -101,7 +101,7 @@ const POOL_CACHE_KEY = 'livePool.v1';
 function poolCache(context: vscode.ExtensionContext): PoolCache {
 	return {
 		read: () => context.globalState.get<CachedPool>(POOL_CACHE_KEY),
-		write: (pool) => context.globalState.update(POOL_CACHE_KEY, { savedAt: Date.now(), pool }),
+		write: (pool, savedAt = Date.now()) => context.globalState.update(POOL_CACHE_KEY, { savedAt, pool }),
 	};
 }
 

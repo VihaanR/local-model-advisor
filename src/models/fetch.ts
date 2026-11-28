@@ -229,7 +229,8 @@ export interface CachedPool {
 /** Where the last live pool is kept between scans. The extension backs it with `globalState`. */
 export interface PoolCache {
 	read(): CachedPool | undefined;
-	write(pool: ModelRecommendation[]): void | PromiseLike<void>;
+	/** `savedAt` defaults to now; pass the original time to add sizes without extending freshness. */
+	write(pool: ModelRecommendation[], savedAt?: number): void | PromiseLike<void>;
 }
 
 /** A cache entry is persisted data from an older build: shape-check it like the bundled catalog. */
@@ -264,6 +265,16 @@ export async function getRecommendations(
 		// The listing is reused, but size lookups depend on this machine and context: refine again so a
 		// repo that newly reaches the top here gets its real sizes. Already-verified rows are skipped.
 		const refined = await refineTopModels(cached.pool, hw, contextTokens, opts.token, prep);
+		// Keep what was learned, so the next scan does not repeat these lookups. Unchanged rows come
+		// back as the same objects, so identity tells whether anything was added or dropped.
+		const changed = refined.length !== cached.pool.length || refined.some((m, i) => m !== cached.pool[i]);
+		if (changed) {
+			try {
+				await opts.cache?.write(refined, cached.savedAt);
+			} catch {
+				// Only costs the next scan these lookups again.
+			}
+		}
 		return { models: scoreModels(prep(refined), hw, contextTokens), source: 'live', contextTokens };
 	}
 

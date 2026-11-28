@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import rawCatalog from './catalog.json';
 import { assumeTrainedContext, fetchLiveModels, loadFallbackCatalog, getRecommendations, classifyFetchError, isModelRecommendation, resolveParamsB, HttpError } from './fetch';
-import type { HardwareInfo } from './types';
+import type { HardwareInfo, ModelRecommendation } from './types';
 
 const hw: HardwareInfo = { cpuModel: 'x', physicalCores: 8, ramGB: 32, gpuModel: 'g', vramGB: 12, unifiedMemory: false };
 
@@ -377,9 +377,13 @@ describe('getRecommendations with a pool cache', () => {
 		name: id, modelId: `a/${id}`, paramsB: 8, estimatedSizeGB: 4.6, minRamGB: 9, downloads: 1, likes: 0,
 		hfUrl: `https://huggingface.co/a/${id}`, provider: 'huggingface' as const, company: 'A', family: 'A',
 	});
-	const memoryCache = (saved?: { savedAt: number; pool: ReturnType<typeof row>[] }) => {
+	const memoryCache = (saved?: { savedAt: number; pool: ModelRecommendation[] }) => {
 		let entry = saved;
-		return { read: () => entry, write: (pool: ReturnType<typeof row>[]) => { entry = { savedAt: Date.now(), pool }; }, peek: () => entry };
+		return {
+			read: () => entry,
+			write: (pool: ModelRecommendation[], savedAt = Date.now()) => { entry = { savedAt, pool }; },
+			peek: () => entry,
+		};
 	};
 
 	it('serves a fresh cache without refetching the catalogs', async () => {
@@ -401,10 +405,14 @@ describe('getRecommendations with a pool cache', () => {
 			}
 			throw new Error(`unexpected fetch ${url}`);
 		}));
-		const cache = memoryCache({ savedAt: Date.now() - HOUR, pool: [row('Cached-8B')] });
+		const savedAt = Date.now() - HOUR;
+		const cache = memoryCache({ savedAt, pool: [row('Cached-8B')] });
 		// Same tight machine as the live-path test: only the real Q3_K_M fits.
 		const { models } = await getRecommendations({ ...hw, ramGB: 6, vramGB: 5 }, { cache });
 		expect(models[0]).toMatchObject({ modelId: 'a/Cached-8B', quant: 'Q3_K_M', quantVerified: true, tier: 'gpu' });
+		// The sizes are kept for the next scan, without making the listing look newer than it is.
+		expect(cache.peek()?.pool[0].quantSizesGB).toHaveProperty('Q3_K_M');
+		expect(cache.peek()?.savedAt).toBe(savedAt);
 	});
 
 	it('refetches a stale cache and stores the new pool', async () => {
