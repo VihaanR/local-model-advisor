@@ -323,4 +323,19 @@ describe('getRecommendations', () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it('looks up a model whose Q4_K_M estimate misses but a smaller real quant fits', async () => {
+		const GiB = 1024 ** 3;
+		// 6 GB card, 8 GB RAM: an 8B at Q4_K_M (4.6 + KV + buffer) misses the GPU and RAM alone,
+		// but its real Q3_K_M fits on the GPU.
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+			if (url.includes('gpt4all.io')) { return { ok: true, json: async () => [] }; }
+			if (url.includes('/tree/main')) {
+				return { ok: true, json: async () => [{ path: 'Tight-8B-Q3_K_M.gguf', size: 3.74 * GiB }] };
+			}
+			return { ok: true, json: async () => [{ id: 'a/Tight-8B-GGUF', downloads: 10 }] };
+		}));
+		const { models } = await getRecommendations({ ...hw, ramGB: 6, vramGB: 5 });
+		expect(models[0]).toMatchObject({ modelId: 'a/Tight-8B-GGUF', quant: 'Q3_K_M', quantVerified: true, tier: 'gpu' });
+	});
 });

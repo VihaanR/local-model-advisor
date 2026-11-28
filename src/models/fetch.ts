@@ -3,7 +3,7 @@ import { REFINE_BUDGET_MS, REFINE_CONCURRENCY, REFINE_COUNT, TIMEOUT_MS, ollamaD
 import { dedupeByName } from './dedupe';
 import { HttpError, classifyFetchError } from './errors';
 import { parseParamCount } from './estimate';
-import { estimateSizeGB, hasModelGguf, quantSizesFromTree, type TreeFile } from './quant';
+import { QUANT_LADDER, estimateSizeGB, hasModelGguf, quantSizesFromTree, type TreeFile } from './quant';
 import { fetchGpt4AllModels } from './gpt4all';
 import { minRamGB, scoreModels } from './score';
 import { resolveOrigin } from './taxonomy';
@@ -150,6 +150,10 @@ export async function fetchQuantSizes(
 	return Object.keys(sizes).length > 0 ? sizes : null;
 }
 
+function ladderEstimates(paramsB: number): Record<string, number> {
+	return Object.fromEntries(QUANT_LADDER.map((q) => [q, estimateSizeGB(paramsB, q)]));
+}
+
 async function mapLimited<T>(
 	items: T[], limit: number, fn: (item: T) => Promise<void>, signal?: AbortSignal
 ): Promise<void> {
@@ -170,9 +174,13 @@ async function mapLimited<T>(
 async function refineTopModels(
 	pool: ModelRecommendation[], hw: HardwareInfo, contextTokens: number, token?: string
 ): Promise<ModelRecommendation[]> {
-	const ranked = scoreModels(pool, hw, contextTokens);
-	const targets = ranked
-		.filter((m) => m.provider === 'huggingface' && !m.quantSizesGB)
+	// Pick targets as if every ladder quant existed. Ranking the rows as scored (Q4_K_M only while
+	// unverified) would drop a model whose Q4_K_M misses but whose real Q3_K_M fits, before its
+	// lookup could discover that.
+	const optimistic = pool.map((m) => (m.quantSizesGB ? m : { ...m, quantSizesGB: ladderEstimates(m.paramsB) }));
+	const unverified = new Set(pool.filter((m) => !m.quantSizesGB).map((m) => m.modelId));
+	const targets = scoreModels(optimistic, hw, contextTokens)
+		.filter((m) => m.provider === 'huggingface' && unverified.has(m.modelId))
 		.slice(0, REFINE_COUNT)
 		.map((m) => m.modelId);
 	const sizes = new Map<string, Record<string, number>>();
