@@ -355,4 +355,18 @@ describe('getRecommendations', () => {
 		const { models } = await getRecommendations({ ...hw, ramGB: 6, vramGB: 5 });
 		expect(models[0]).toMatchObject({ modelId: 'a/Tight-8B-GGUF', quant: 'Q3_K_M', quantVerified: true, tier: 'gpu' });
 	});
+
+	it('looks up a model that only fits at the smallest eligible quant', async () => {
+		const GiB = 1024 ** 3;
+		// 4.4 GB card, 4 GB RAM: an 8B misses at Q3_K_M (3.63 + KV + buffer) but fits at Q3_K_S (3.26).
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+			if (url.includes('gpt4all.io')) { return { ok: true, json: async () => [] }; }
+			if (url.includes('/tree/main')) {
+				return { ok: true, json: async () => [{ path: 'Tight-8B-Q3_K_S.gguf', size: 3.26 * GiB }] };
+			}
+			return { ok: true, json: async () => [{ id: 'a/Tight-8B-GGUF', downloads: 10 }] };
+		}));
+		const { models } = await getRecommendations({ ...hw, ramGB: 4, vramGB: 4.4 });
+		expect(models[0]).toMatchObject({ modelId: 'a/Tight-8B-GGUF', quant: 'Q3_K_S', quantVerified: true, tier: 'gpu' });
+	});
 });

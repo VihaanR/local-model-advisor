@@ -31,6 +31,8 @@ export const DEFAULT_QUANT = 'Q4_K_M';
  */
 export const QUANT_LADDER = ['Q8_0', 'Q6_K', 'Q5_K_M', 'Q4_K_M', 'IQ4_XS', 'Q3_K_M'] as const;
 export const MIN_RECOMMENDED_BPW = 3.5;
+/** The smallest quant still at `MIN_RECOMMENDED_BPW`: the floor a size lookup must consider. */
+export const SMALLEST_RECOMMENDED_QUANT = 'Q3_K_S';
 
 const QUANT_IN_NAME = /(?:^|[-_.])(I?Q\d(?:_[A-Z0-9]+)*|BF16|F16|F32)(?=[-_.])/i;
 const SPLIT_PART = /-\d{5}-of-\d{5}\.gguf$/i;

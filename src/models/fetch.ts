@@ -5,7 +5,7 @@ import {
 import { dedupeByName } from './dedupe';
 import { HttpError, classifyFetchError } from './errors';
 import { parseParamCount } from './estimate';
-import { QUANT_LADDER, estimateSizeGB, hasModelGguf, quantSizesFromTree, type TreeFile } from './quant';
+import { QUANT_LADDER, SMALLEST_RECOMMENDED_QUANT, estimateSizeGB, hasModelGguf, quantSizesFromTree, type TreeFile } from './quant';
 import { fetchGpt4AllModels } from './gpt4all';
 import { minRamGB, scoreModels } from './score';
 import { resolveOrigin } from './taxonomy';
@@ -152,8 +152,9 @@ export async function fetchQuantSizes(
 	return Object.keys(sizes).length > 0 ? sizes : null;
 }
 
+/** Estimates down to the smallest eligible quant, so a model that only fits at 3.5 bpw is still looked up. */
 function ladderEstimates(paramsB: number): Record<string, number> {
-	return Object.fromEntries(QUANT_LADDER.map((q) => [q, estimateSizeGB(paramsB, q)]));
+	return Object.fromEntries([...QUANT_LADDER, SMALLEST_RECOMMENDED_QUANT].map((q) => [q, estimateSizeGB(paramsB, q)]));
 }
 
 async function mapLimited<T>(
