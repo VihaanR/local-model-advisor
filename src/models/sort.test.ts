@@ -19,7 +19,7 @@ const m = (
 	family: 'Acme-1',
 	tier: 'cpu',
 	quant: 'Q4_K_M',
-	quantVerified: false,
+	quantVerified: false, gpuPercent: 100,
 	score: 1000,
 	...over,
 });
