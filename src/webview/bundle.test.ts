@@ -274,6 +274,24 @@ describe('webview bundle', () => {
 		expect(app.contains(restored!)).toBe(true);
 	}, 30_000);
 
+	it('restores keyboard focus to the equivalent filter chip after clicking it', async () => {
+		// Regression test: chips carried no aria-label, so the focus-restore key missed them and a
+		// click dropped focus to <body>, stranding a keyboard user at the top of the document.
+		const { app, post, activeElement } = await runBundle();
+		post({ type: 'models', models: many, source: 'live' });
+
+		const chip = collect(app).find((n) => n.tagName === 'button' && n.textContent === 'GPU TURBO')!;
+		expect(chip.attrs['aria-label']).toBeDefined();
+		chip.focus();
+		fire(chip, 'click');
+
+		const restored = activeElement();
+		expect(restored).not.toBe(chip);
+		expect(restored?.attrs['aria-label']).toBe(chip.attrs['aria-label']);
+		expect(restored?.attrs['aria-pressed']).toBe('true');
+		expect(app.contains(restored!)).toBe(true);
+	}, 30_000);
+
 	it('resets to page 1 when the sort changes, so a stale page cannot strand the user', async () => {
 		const { app, post } = await runBundle();
 		post({ type: 'models', models: many, source: 'live' });
