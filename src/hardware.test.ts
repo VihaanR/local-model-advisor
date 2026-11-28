@@ -78,6 +78,42 @@ describe('deriveHardware', () => {
 		expect(hw.vramGB).toBe(0);
 		expect(hw.gpuModel).toBe('Intel Iris Xe Graphics');
 	});
+	it('pools VRAM across cards of one family, as Ollama splits a model across them', () => {
+		const hw = deriveHardware({
+			cpu: { manufacturer: 'AMD', brand: 'Threadripper', physicalCores: 32 },
+			mem: { total: 128 * GB },
+			graphics: { controllers: [
+				{ model: 'NVIDIA GeForce RTX 3090', vram: 24576 },
+				{ model: 'NVIDIA GeForce RTX 3090', vram: 24576 },
+			] },
+		});
+		expect(hw).toMatchObject({ gpuModel: '2× NVIDIA GeForce RTX 3090', vramGB: 48, gpuCount: 2 });
+	});
+	it('names mixed cards and sums them', () => {
+		const hw = deriveHardware({
+			cpu: { manufacturer: 'Intel', brand: 'i9', physicalCores: 16 },
+			mem: { total: 64 * GB },
+			graphics: { controllers: [
+				{ model: 'NVIDIA GeForce RTX 3060', vram: 12288 },
+				{ model: 'NVIDIA GeForce RTX 4090', vram: 24576 },
+			] },
+		});
+		expect(hw).toMatchObject({ gpuModel: 'NVIDIA GeForce RTX 3060 + NVIDIA GeForce RTX 4090', vramGB: 36, gpuCount: 2 });
+	});
+	it('does not pool across vendors or with tiny cards', () => {
+		const hw = deriveHardware({
+			cpu: { manufacturer: 'Intel', brand: 'i7', physicalCores: 8 },
+			mem: { total: 32 * GB },
+			graphics: { controllers: [
+				{ model: 'NVIDIA GeForce RTX 4070', vram: 12288 },
+				{ model: 'AMD Radeon RX 6600', vram: 8192 },
+				{ model: 'NVIDIA Quadro P400', vram: 1024 },
+			] },
+		});
+		expect(hw).toEqual({
+			cpuModel: 'Intel i7', physicalCores: 8, ramGB: 32, gpuModel: 'NVIDIA GeForce RTX 4070', vramGB: 12, unifiedMemory: false,
+		});
+	});
 	it('picks the discrete card over an integrated one that reports more shared memory', () => {
 		const hw = deriveHardware({
 			cpu: { manufacturer: 'AMD', brand: 'Ryzen 9 7940HS', physicalCores: 8 },

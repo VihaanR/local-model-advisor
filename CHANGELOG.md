@@ -1,6 +1,10 @@
 # Change Log
 
-## Unreleased
+## 0.3.0 — Real sizes, capability ranking and run in terminal
+
+- **Changed: multiple GPUs count together.** VRAM is summed across cards of
+  one vendor (Ollama splits a model across them), with a compute buffer
+  reserved per card. Cards under 2 GB are not pooled.
 
 - **Fixed:** clicking a filter chip no longer drops keyboard focus to the top
   of the view.

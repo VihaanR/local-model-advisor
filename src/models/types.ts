@@ -9,6 +9,8 @@ export interface HardwareInfo {
 	vramGB: number;
 	/** Apple silicon: GPU and CPU share one pool, so partial offload (HYBRID) does not apply. */
 	unifiedMemory: boolean;
+	/** Cards pooled into `vramGB` when more than one; absent means a single GPU (or none). */
+	gpuCount?: number;
 }
 
 export type ModelProvider = 'huggingface' | 'gpt4all';
