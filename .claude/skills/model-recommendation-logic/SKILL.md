@@ -37,7 +37,7 @@ Pure logic never imports `vscode` or `systeminformation` — keep shells thin so
 - **Provider** (`ModelRecommendation.provider: 'huggingface' | 'gpt4all'`): which catalog a row came from, set once by the fetcher. Also one of the sort keys ("Source site").
 - **Apple silicon**: unified memory → `vramGB` is the macOS Metal wired limit, `ramGB × 2/3` up to 36 GB and `ramGB × 3/4` above (driver-reported VRAM is meaningless there). `unifiedMemory: true` suppresses the HYBRID tier, since there is no separate pool to offload into.
 - **Multi-GPU**: `vramGB` sums dedicated VRAM across cards of the best card's family (NVIDIA / AMD / Intel, since Ollama splits across one backend), skipping cards under 2 GiB. `gpuCount` (set only when > 1) makes `gpuFraction` charge `GPU_BUFFER_GB` per card. `gpuModel` reads `2× <model>` or `A + B`.
-- **VRAM source**: prefer `memoryTotal` (nvidia-smi) over `vram`, because Windows WMI `AdapterRAM` is 32-bit and caps near 4 GB. Controllers with `vramDynamic: true` (integrated GPUs sharing system RAM) count as 0 VRAM; they can still be named when no discrete card exists. Only the single best card is counted, not the sum across GPUs.
+- **VRAM source**: prefer `memoryTotal` (nvidia-smi) over `vram`, because Windows WMI `AdapterRAM` is 32-bit and caps near 4 GB. Controllers with `vramDynamic: true` (integrated GPUs sharing system RAM) count as 0 VRAM; they can still be named when no discrete card exists. The best card anchors the multi-GPU pool above.
 - **Virtual GPUs** (`basic render|virtual|remote|parsec`) are filtered out before picking the best controller.
 
 ## Data source policy

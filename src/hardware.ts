@@ -61,7 +61,7 @@ function poolName(cards: RawController[]): string {
 export function deriveHardware(raw: RawHardware): HardwareInfo {
 	const ramGB = round1(raw.mem.total / GB);
 	const real = raw.graphics.controllers.filter((c) => c.model && !VIRTUAL_GPU.test(c.model));
-	// Highest dedicated VRAM wins; with none anywhere, keep the first real adapter so the UI can
+	// Highest dedicated VRAM anchors the pool below; with none anywhere, keep the first real adapter so the UI can
 	// still name the integrated GPU.
 	const best = real.reduce<RawController | null>(
 		(top, c) => (!top || dedicatedVramMB(c) > dedicatedVramMB(top) ? c : top),
