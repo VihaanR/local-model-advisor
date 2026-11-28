@@ -42,6 +42,8 @@ export interface ScoredModel extends ModelRecommendation {
 	quant: string;
 	/** True when the quant's file exists in the repo, so `ollama run hf.co/<repo>:<quant>` works. */
 	quantVerified: boolean;
+	/** Share of the model (weights + KV cache) that fits on the GPU, 0 to 100. */
+	gpuPercent: number;
 }
 
 export type CatalogSource = 'live' | 'fallback';

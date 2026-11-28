@@ -183,7 +183,8 @@ function renderResults(): void {
 		'checked, so Ollama loads its default quant (usually Q4_K_M). Memory includes the KV cache for up to a ' +
 		`${state.contextTokens.toLocaleString()}-token context (setting: localModelAdvisor.contextLength), capped at ` +
 		'each model\'s trained length as Ollama does. ' +
-		'GPU TURBO = fully fits in VRAM. HYBRID = partial GPU offload. CPU OK = fits in system RAM.'));
+		'Ranked by fit first, then by model capability, with popularity as a tiebreak. ' +
+		'GPU TURBO = fully fits in VRAM. HYBRID n% = that share runs on the GPU. CPU OK = runs from system RAM.'));
 	app.append(scanButton('Rescan'));
 }
 
@@ -243,7 +244,11 @@ function modelRow(m: ScoredModel, rank: number, indexOnPage: number): HTMLElemen
 	row.append(main);
 
 	const actions = el('div', 'row-actions');
-	actions.append(el('span', `badge tier-${m.tier}`, TIER_LABEL[m.tier]));
+	// HYBRID covers anything from 25% to 99% on the GPU, a wide range in speed, so say how much.
+	const badgeText = m.tier === 'hybrid' ? `${TIER_LABEL.hybrid} ${m.gpuPercent}%` : TIER_LABEL[m.tier];
+	const badge = el('span', `badge tier-${m.tier}`, badgeText);
+	if (m.tier === 'hybrid') { badge.title = `${m.gpuPercent}% of the model runs on the GPU`; }
+	actions.append(badge);
 	const copy = el('button', 'copy-btn', '⧉ ollama run');
 	const command = ollamaCommand(m);
 	copy.title = `Copy: ${command}`;

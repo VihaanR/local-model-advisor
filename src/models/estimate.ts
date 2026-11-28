@@ -32,4 +32,12 @@ export function parseParamCount(modelId: string): number | null {
 	return null;
 }
 
+const ACTIVE_PATTERN = /(?:^|[-_])a(\d+(?:\.\d+)?)b(?=$|[-_.])/i;
+
+/** Active billions of an MoE named "...-30B-A3B-...", or null for a dense (or unmarked) model. */
+export function parseActiveParamCount(modelId: string): number | null {
+	const match = (modelId.split('/').pop() ?? modelId).match(ACTIVE_PATTERN);
+	return match ? parseFloat(match[1]) : null;
+}
+
 export { estimateSizeGB } from './quant';

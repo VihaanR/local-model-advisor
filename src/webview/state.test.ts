@@ -6,7 +6,7 @@ import type { ExtensionToWebview, HardwareInfo, ScoredModel } from '../models/ty
 const hw: HardwareInfo = { cpuModel: 'x', physicalCores: 8, ramGB: 16, gpuModel: null, vramGB: 0, unifiedMemory: false };
 const models: ScoredModel[] = [{
 	name: 'm', modelId: 'a/m', paramsB: 7, estimatedSizeGB: 4.2, minRamGB: 9,
-	downloads: 10, likes: 1, hfUrl: 'https://huggingface.co/a/m', tier: 'cpu', score: 100, quant: 'Q4_K_M', quantVerified: false,
+	downloads: 10, likes: 1, hfUrl: 'https://huggingface.co/a/m', tier: 'cpu', score: 100, quant: 'Q4_K_M', quantVerified: false, gpuPercent: 100,
 	provider: 'huggingface', company: 'Acme', family: 'Acme-1',
 }];
 
