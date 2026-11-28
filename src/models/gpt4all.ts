@@ -1,5 +1,7 @@
-import { CPU_OVERHEAD_GB, OS_RESERVE_FRACTION, TIMEOUT_MS } from './constants';
+import { TIMEOUT_MS } from './constants';
 import { HttpError } from './errors';
+import { parseQuant } from './quant';
+import { minRamGB } from './score';
 import { resolveOrigin } from './taxonomy';
 import type { ModelRecommendation } from './types';
 
@@ -45,6 +47,9 @@ export async function fetchGpt4AllModels(
 			continue;
 		}
 		const estimatedSizeGB = Math.round((filesizeBytes / 1024 ** 3) * 10) / 10;
+		// One real file per entry: its quant is the only one this row can offer. With no quant in
+		// the filename the row falls back to estimates, so no unverified `:<quant>` tag is emitted.
+		const quant = parseQuant(row.url ?? '');
 		// No tags in this catalog, so lineage stops at the owner in the HF resolve URL — a
 		// repackager owner therefore reports `Unknown` rather than being credited with the model.
 		const { company, family } = resolveOrigin({ modelId });
@@ -53,7 +58,8 @@ export async function fetchGpt4AllModels(
 			modelId,
 			paramsB,
 			estimatedSizeGB,
-			minRamGB: Math.ceil((estimatedSizeGB + CPU_OVERHEAD_GB) / (1 - OS_RESERVE_FRACTION)),
+			minRamGB: minRamGB(estimatedSizeGB, paramsB),
+			...(quant ? { quantSizesGB: { [quant]: estimatedSizeGB } } : {}),
 			downloads: 0,
 			likes: 0,
 			hfUrl: `https://huggingface.co/${modelId}`,

@@ -52,6 +52,22 @@ instead.
 
 ## How sizes are estimated
 
-Sizes assume Q4 quantization (~0.6 GB per billion parameters) plus context
-headroom. Reported VRAM can be inaccurate on some Windows drivers — treat
-tiers as guidance, not gospel.
+Each row picks the best quantization your machine can run: the highest
+quality that fits fully on the GPU (capped at Q8_0), or Q4_K_M when the model
+has to run from system RAM, where a bigger file means fewer tokens per second.
+Quants below ~3.5 bits per weight (Q2 and lower) are never offered.
+
+- **Parameter counts** come from Hugging Face's own GGUF metadata, cross-checked
+  against the repository name.
+- **File sizes** are the real sizes of the files in the repository for the top
+  results. When a size is estimated instead, it is marked with `~`, the row
+  shows `Q4_K_M?`, and the copied command leaves the quant tag off, so Ollama
+  loads the repo's default, which is Q4_K_M when the repo has it and another
+  quant when it does not.
+- **Memory needed** includes the KV cache for the context length in the
+  `localModelAdvisor.contextLength` setting. By default it matches what
+  `ollama run` allocates on your machine: 4k tokens below 24 GB of VRAM, 32k
+  from 24 GB, 256k from 48 GB, capped at each model's own maximum (32k when
+  the catalog does not say).
+
+Reported VRAM can still be wrong on some drivers. Treat tiers as guidance.

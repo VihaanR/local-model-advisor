@@ -1,18 +1,25 @@
 import catalog from './catalog.json';
-import { CPU_OVERHEAD_GB, OS_RESERVE_FRACTION, TIMEOUT_MS } from './constants';
+import {
+	REFINE_BUDGET_MS, REFINE_CONCURRENCY, REFINE_COUNT, TIMEOUT_MS, UNKNOWN_TRAINED_CONTEXT, ollamaDefaultContext,
+} from './constants';
 import { dedupeByName } from './dedupe';
 import { HttpError, classifyFetchError } from './errors';
-import { estimateSizeGB, parseParamCount } from './estimate';
+import { parseParamCount } from './estimate';
+import { QUANT_LADDER, SMALLEST_RECOMMENDED_QUANT, estimateSizeGB, hasModelGguf, quantSizesFromTree, type TreeFile } from './quant';
 import { fetchGpt4AllModels } from './gpt4all';
-import { scoreModels } from './score';
+import { minRamGB, scoreModels } from './score';
 import { resolveOrigin } from './taxonomy';
 import type { CatalogSource, FetchFailureReason, HardwareInfo, ModelRecommendation, ScoredModel } from './types';
 
 export { HttpError, classifyFetchError };
 
-// limit=500 measured against the live endpoint: ~318 usable models after filtering and de-duplication,
-// ~400ms, 0.26 MB — flat latency versus limit=100, and rank 500+ is obscure repackagings anyway.
-const HF_ENDPOINT = 'https://huggingface.co/api/models?filter=gguf&pipeline_tag=text-generation&sort=downloads&limit=500';
+// limit=500 measured against the live endpoint: ~318 usable models after filtering and de-duplication.
+// `expand[]=gguf` adds Hugging Face's own GGUF metadata (param count for 497 of the top 500, measured
+// 2026-11-28). Asking for any `expand` drops the default fields, so downloads/likes/tags are listed too.
+// The cost is payload: ~3.9 MB instead of ~0.26 MB, because the chat template rides along.
+const HF_ENDPOINT = 'https://huggingface.co/api/models?filter=gguf&pipeline_tag=text-generation&sort=downloads&limit=500'
+	+ '&expand[]=gguf&expand[]=downloads&expand[]=likes&expand[]=tags';
+const HF_TREE = (modelId: string) => `https://huggingface.co/api/models/${modelId}/tree/main?recursive=true`;
 
 interface HfRow {
 	modelId?: string;
@@ -21,6 +28,23 @@ interface HfRow {
 	likes?: number;
 	/** Already present in the default listing response — resolving lineage costs no extra request. */
 	tags?: string[];
+	gguf?: { total?: number; context_length?: number };
+}
+
+/**
+ * Billions of params from HF's GGUF metadata, cross-checked against the name.
+ *
+ * Neither source is reliable alone: names carry no size for ~24% of the pool and are wrong for
+ * "E4B"-style effective-size names, while `gguf.total` is read from one file and can describe an
+ * auxiliary draft/MTP file (a "27B" repo reporting 0.5B). Taking the larger is the conservative
+ * choice: overstating size can only demote a model to a safer tier.
+ */
+export function resolveParamsB(modelId: string, ggufTotal: number | undefined): number | null {
+	const fromName = parseParamCount(modelId);
+	const fromMeta = ggufTotal && ggufTotal > 0 ? Math.round((ggufTotal / 1e9) * 10) / 10 : null;
+	if (fromName === null) { return fromMeta; }
+	if (fromMeta === null) { return fromName; }
+	return Math.max(fromName, fromMeta);
 }
 
 export async function fetchLiveModels(
@@ -44,7 +68,7 @@ export async function fetchLiveModels(
 		if (!modelId) {
 			continue;
 		}
-		const paramsB = parseParamCount(modelId);
+		const paramsB = resolveParamsB(modelId, row.gguf?.total);
 		if (paramsB === null) {
 			continue;
 		}
@@ -57,7 +81,8 @@ export async function fetchLiveModels(
 			modelId,
 			paramsB,
 			estimatedSizeGB: sizeGB,
-			minRamGB: Math.ceil((sizeGB + CPU_OVERHEAD_GB) / (1 - OS_RESERVE_FRACTION)),
+			minRamGB: minRamGB(sizeGB, paramsB),
+			...(row.gguf?.context_length ? { maxContextTokens: row.gguf.context_length } : {}),
 			downloads: row.downloads ?? 0,
 			likes: row.likes ?? 0,
 			hfUrl: `https://huggingface.co/${modelId}`,
@@ -100,12 +125,111 @@ export function loadFallbackCatalog(): ModelRecommendation[] {
 		.map((row) => ({ ...row, provider: 'huggingface' as const }));
 }
 
+/**
+ * Real per-quant file sizes for one repo. An empty result means the repo has no GGUF weights at all;
+ * `null` means it has some but none name their quant, so the caller should keep its estimate.
+ */
+export async function fetchQuantSizes(
+	modelId: string, opts: { token?: string; signal?: AbortSignal } = {}
+): Promise<Record<string, number> | null> {
+	const headers: Record<string, string> = { 'User-Agent': 'local-model-advisor-vscode' };
+	if (opts.token) {
+		headers.Authorization = `Bearer ${opts.token}`;
+	}
+	const res = await fetch(HF_TREE(modelId), { headers, signal: opts.signal ?? AbortSignal.timeout(TIMEOUT_MS) });
+	if (!res.ok) {
+		throw new HttpError(res.status, `Hugging Face tree returned ${res.status}`);
+	}
+	const files = (await res.json()) as unknown;
+	// A malformed listing must not read as "no GGUF here": that would drop a real model.
+	if (!Array.isArray(files) || files.some((f) => typeof (f as TreeFile | null)?.path !== 'string')) {
+		throw new Error(`Unexpected file listing for ${modelId}`);
+	}
+	if (!hasModelGguf(files)) {
+		return {};
+	}
+	const sizes = quantSizesFromTree(files);
+	return Object.keys(sizes).length > 0 ? sizes : null;
+}
+
+/** Estimates down to the smallest eligible quant, so a model that only fits at 3.5 bpw is still looked up. */
+function ladderEstimates(paramsB: number): Record<string, number> {
+	return Object.fromEntries([...QUANT_LADDER, SMALLEST_RECOMMENDED_QUANT].map((q) => [q, estimateSizeGB(paramsB, q)]));
+}
+
+async function mapLimited<T>(
+	items: T[], limit: number, fn: (item: T) => Promise<void>, signal?: AbortSignal
+): Promise<void> {
+	let next = 0;
+	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+		while (next < items.length && !signal?.aborted) {
+			await fn(items[next++]);
+		}
+	});
+	await Promise.all(workers);
+}
+
+/**
+ * Replaces size estimates with real file sizes for the repos most likely to be shown, and drops
+ * repos that turn out to hold no GGUF at all. A failed lookup keeps the estimate: refinement can
+ * only improve accuracy, never cost the user a result.
+ */
+async function refineTopModels(
+	pool: ModelRecommendation[], hw: HardwareInfo, contextTokens: number, token?: string,
+	prep: (pool: ModelRecommendation[]) => ModelRecommendation[] = (p) => p
+): Promise<ModelRecommendation[]> {
+	// Pick targets as if every ladder quant existed. Ranking the rows as scored (Q4_K_M only while
+	// unverified) would drop a model whose Q4_K_M misses but whose real Q3_K_M fits, before its
+	// lookup could discover that.
+	const optimistic = pool.map((m) => (m.quantSizesGB ? m : { ...m, quantSizesGB: ladderEstimates(m.paramsB) }));
+	const unverified = new Set(pool.filter((m) => !m.quantSizesGB).map((m) => m.modelId));
+	const targets = scoreModels(prep(optimistic), hw, contextTokens)
+		.filter((m) => m.provider === 'huggingface' && unverified.has(m.modelId))
+		.slice(0, REFINE_COUNT)
+		.map((m) => m.modelId);
+	const sizes = new Map<string, Record<string, number>>();
+	// One shared deadline: a slow tree endpoint costs the scan at most REFINE_BUDGET_MS, not a
+	// timeout per request in sequence. Aborted lookups simply keep their estimates.
+	const budget = new AbortController();
+	const timer = setTimeout(() => budget.abort(), REFINE_BUDGET_MS);
+	const deadline = budget.signal;
+	await mapLimited(targets, REFINE_CONCURRENCY, async (modelId) => {
+		try {
+			const found = await fetchQuantSizes(modelId, { token, signal: deadline });
+			if (found) { sizes.set(modelId, found); }
+		} catch {
+			// Keep the estimate.
+		}
+	}, deadline);
+	clearTimeout(timer);
+	return pool.flatMap((m) => {
+		const found = sizes.get(m.modelId);
+		if (!found) { return [m]; }
+		if (Object.keys(found).length === 0) { return []; }
+		return [{ ...m, quantSizesGB: found }];
+	});
+}
+
+/**
+ * For the automatic context only: give rows with no trained-context metadata the conservative
+ * `UNKNOWN_TRAINED_CONTEXT`, as Ollama would cap them. An explicit setting is honoured as asked.
+ */
+export function assumeTrainedContext(pool: ModelRecommendation[]): ModelRecommendation[] {
+	return pool.map((m) => (m.maxContextTokens && m.maxContextTokens > 0
+		? m
+		: { ...m, maxContextTokens: UNKNOWN_TRAINED_CONTEXT }));
+}
+
 export async function getRecommendations(
 	hw: HardwareInfo,
-	opts: { token?: string } = {}
-): Promise<{ models: ScoredModel[]; source: CatalogSource; reason?: FetchFailureReason }> {
+	opts: { token?: string; contextTokens?: number } = {}
+): Promise<{ models: ScoredModel[]; source: CatalogSource; reason?: FetchFailureReason; contextTokens: number }> {
+	// No explicit context (or the "auto" setting): size for what `ollama run` will allocate here.
+	const auto = !(opts.contextTokens && opts.contextTokens > 0);
+	const contextTokens = auto ? ollamaDefaultContext(hw.vramGB) : opts.contextTokens!;
+	const prep = auto ? assumeTrainedContext : (pool: ModelRecommendation[]) => pool;
 	const [hfResult, gpt4AllResult] = await Promise.allSettled([
-		fetchLiveModels(opts),
+		fetchLiveModels({ token: opts.token }),
 		fetchGpt4AllModels(),
 	]);
 
@@ -115,16 +239,18 @@ export async function getRecommendations(
 	];
 
 	if (live.length > 0) {
-		return { models: scoreModels(dedupeByName(live), hw), source: 'live' };
+		const refined = await refineTopModels(dedupeByName(live), hw, contextTokens, opts.token, prep);
+		return { models: scoreModels(prep(refined), hw, contextTokens), source: 'live', contextTokens };
 	}
 
+	const fallback = scoreModels(prep(loadFallbackCatalog()), hw, contextTokens);
 	// Both sources answering successfully with nothing usable is an upstream/index problem —
 	// reporting it as a network failure would blame the user's connection for someone else's bug.
 	const bothAnswered = hfResult.status === 'fulfilled' && gpt4AllResult.status === 'fulfilled';
 	if (bothAnswered) {
-		return { models: scoreModels(loadFallbackCatalog(), hw), source: 'fallback', reason: 'empty' };
+		return { models: fallback, source: 'fallback', reason: 'empty', contextTokens };
 	}
 
 	const primaryError = hfResult.status === 'rejected' ? hfResult.reason : (gpt4AllResult as PromiseRejectedResult).reason;
-	return { models: scoreModels(loadFallbackCatalog(), hw), source: 'fallback', reason: classifyFetchError(primaryError) };
+	return { models: fallback, source: 'fallback', reason: classifyFetchError(primaryError), contextTokens };
 }

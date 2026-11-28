@@ -4,6 +4,7 @@ import { getRecommendations } from './models/fetch';
 import { getHfToken, promptAndStoreHfToken } from './secrets';
 import { isAllowedCopyText, isAllowedExternalUrl } from './validate';
 import { AdvisorViewProvider } from './view';
+import { AUTO_CONTEXT, CONTEXT_CHOICES } from './models/constants';
 import type { WebviewToExtension } from './models/types';
 
 export function activate(context: vscode.ExtensionContext) {
@@ -72,13 +73,21 @@ async function runScan(context: vscode.ExtensionContext, provider: AdvisorViewPr
 		if (!provider.isCurrentScan(generation)) { return; }
 		provider.post({ type: 'hardware', hardware });
 		const token = await getHfToken(context);
-		const { models, source, reason } = await getRecommendations(hardware, { token });
+		const { models, source, reason, contextTokens } = await getRecommendations(hardware, {
+			token, contextTokens: readContextLength(),
+		});
 		if (!provider.isCurrentScan(generation)) { return; }
-		provider.post({ type: 'models', models, source, reason });
+		provider.post({ type: 'models', models, source, reason, contextTokens });
 	} catch (err) {
 		if (!provider.isCurrentScan(generation)) { return; }
 		provider.post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
 	}
+}
+
+/** The configured context length; `AUTO_CONTEXT` (match Ollama) for auto or anything unexpected. */
+function readContextLength(): number {
+	const value = vscode.workspace.getConfiguration('localModelAdvisor').get<number>('contextLength');
+	return (CONTEXT_CHOICES as readonly number[]).includes(value ?? NaN) ? value! : AUTO_CONTEXT;
 }
 
 export function deactivate() {}

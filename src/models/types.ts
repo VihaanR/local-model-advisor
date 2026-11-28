@@ -17,8 +17,13 @@ export interface ModelRecommendation {
 	name: string;
 	modelId: string;
 	paramsB: number;
+	/** Q4_K_M estimate on the raw row; on a `ScoredModel`, the size of the chosen quant. */
 	estimatedSizeGB: number;
 	minRamGB: number;
+	/** The model's trained context length; Ollama never allocates more than this. */
+	maxContextTokens?: number;
+	/** Real file size per quant (GiB), when the repo listing or catalog provides it. */
+	quantSizesGB?: Record<string, number>;
 	downloads: number;
 	likes: number;
 	hfUrl: string;
@@ -33,6 +38,10 @@ export interface ModelRecommendation {
 export interface ScoredModel extends ModelRecommendation {
 	tier: FitTier;
 	score: number;
+	/** The quant chosen for this machine, e.g. `Q5_K_M`. */
+	quant: string;
+	/** True when the quant's file exists in the repo, so `ollama run hf.co/<repo>:<quant>` works. */
+	quantVerified: boolean;
 }
 
 export type CatalogSource = 'live' | 'fallback';
@@ -44,7 +53,7 @@ export type FetchFailureReason = 'network' | 'auth' | 'rate-limit' | 'server' | 
 export type ExtensionToWebview =
 	| { type: 'scanning' }
 	| { type: 'hardware'; hardware: HardwareInfo }
-	| { type: 'models'; models: ScoredModel[]; source: CatalogSource; reason?: FetchFailureReason }
+	| { type: 'models'; models: ScoredModel[]; source: CatalogSource; reason?: FetchFailureReason; contextTokens?: number }
 	| { type: 'error'; message: string };
 
 export type WebviewToExtension =

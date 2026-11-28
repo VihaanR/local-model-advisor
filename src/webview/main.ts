@@ -1,4 +1,5 @@
 import { PAGE_SIZE } from '../models/constants';
+import { ollamaCommand } from '../models/command';
 import { SORT_KEYS, SORT_LABELS, sortModels, type SortKey } from '../models/sort';
 import type {
 	ExtensionToWebview, FitTier, ModelProvider, ScoredModel, WebviewToExtension,
@@ -177,8 +178,12 @@ function renderResults(): void {
 	app.append(pager(page, totalPages));
 
 	app.append(el('div', 'footnote',
-		'Sizes assume Q4 quantization (~0.6 GB per billion params). GPU TURBO = fully fits in VRAM. ' +
-		'HYBRID = partial GPU offload. CPU OK = fits in system RAM. Detected VRAM can be inaccurate on some Windows drivers.'));
+		'Each row picks the best quantization that fits: up to Q8_0 on GPU, Q4_K_M otherwise. Sizes are real file ' +
+		'sizes where Hugging Face lists them; ~ marks an estimate, and Q4_K_M? means the repo\'s files were not ' +
+		'checked, so Ollama loads its default quant (usually Q4_K_M). Memory includes the KV cache for up to a ' +
+		`${state.contextTokens.toLocaleString()}-token context (setting: localModelAdvisor.contextLength), capped at ` +
+		'each model\'s trained length as Ollama does. ' +
+		'GPU TURBO = fully fits in VRAM. HYBRID = partial GPU offload. CPU OK = fits in system RAM.'));
 	app.append(scanButton('Rescan'));
 }
 
@@ -224,8 +229,15 @@ function modelRow(m: ScoredModel, rank: number, indexOnPage: number): HTMLElemen
 	name.title = `Open ${m.modelId} on Hugging Face`;
 	name.addEventListener('click', () => vscode.postMessage({ type: 'openExternal', url: m.hfUrl }));
 	main.append(name);
-	main.append(el('div', 'model-meta',
-		`${m.paramsB}B params · ~${m.estimatedSizeGB} GB @ Q4 · needs ${m.minRamGB} GB`));
+	const approx = m.quantVerified ? '' : '~';
+	// Unverified: the untagged command loads the repo's default file, usually but not always Q4_K_M.
+	const quantLabel = m.quantVerified ? m.quant : `${m.quant}?`;
+	const sizeMeta = el('div', 'model-meta',
+		`${m.paramsB}B params · ${quantLabel} · ${approx}${m.estimatedSizeGB} GB · needs ${m.minRamGB} GB RAM`);
+	if (!m.quantVerified) {
+		sizeMeta.title = `Estimated as ${m.quant}: file sizes for this repo were not checked, and Ollama loads its default quant.`;
+	}
+	main.append(sizeMeta);
 	main.append(el('div', 'model-meta',
 		`${m.family} · ${m.company} · ${PROVIDER_LABEL[m.provider]} · ${m.downloads.toLocaleString()} downloads`));
 	row.append(main);
@@ -233,11 +245,12 @@ function modelRow(m: ScoredModel, rank: number, indexOnPage: number): HTMLElemen
 	const actions = el('div', 'row-actions');
 	actions.append(el('span', `badge tier-${m.tier}`, TIER_LABEL[m.tier]));
 	const copy = el('button', 'copy-btn', '⧉ ollama run');
-	copy.title = `Copy: ollama run hf.co/${m.modelId}`;
+	const command = ollamaCommand(m);
+	copy.title = `Copy: ${command}`;
 	// Visible label is "⧉ ollama run" for every row — without this each button is
 	// indistinguishable to a screen reader.
 	copy.setAttribute('aria-label', `Copy ollama run command for ${m.modelId}`);
-	copy.addEventListener('click', () => vscode.postMessage({ type: 'copy', text: `ollama run hf.co/${m.modelId}` }));
+	copy.addEventListener('click', () => vscode.postMessage({ type: 'copy', text: command }));
 	actions.append(copy);
 	row.append(actions);
 

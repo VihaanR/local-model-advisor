@@ -1,4 +1,4 @@
-import { PAGE_SIZE } from '../models/constants';
+import { DEFAULT_CONTEXT_TOKENS, PAGE_SIZE } from '../models/constants';
 import type { SortKey } from '../models/sort';
 import type { CatalogSource, ExtensionToWebview, FetchFailureReason, FitTier, HardwareInfo, ScoredModel } from '../models/types';
 import { pageCount } from './paginate';
@@ -17,6 +17,8 @@ export interface WebviewState {
 	filter: FitTier | 'all';
 	sort: SortKey;
 	page: number;
+	/** Context length the host sized the KV cache for; shown in the footnote. */
+	contextTokens: number;
 }
 
 export const initialState: WebviewState = {
@@ -30,6 +32,7 @@ export const initialState: WebviewState = {
 	filter: 'all',
 	sort: 'recommended',
 	page: 1,
+	contextTokens: DEFAULT_CONTEXT_TOKENS,
 };
 
 /** Local UI interactions. Kept out of `ExtensionToWebview` — the host has no business in them. */
@@ -54,6 +57,7 @@ export function reduce(state: WebviewState, message: ExtensionToWebview): Webvie
 			return {
 				...state, status: 'results', models: message.models, source: message.source,
 				reason: message.reason, scanning: false,
+				contextTokens: message.contextTokens ?? DEFAULT_CONTEXT_TOKENS,
 				page: Math.min(state.page, Math.max(1, pageCount(message.models.length, PAGE_SIZE))),
 			};
 		case 'error':

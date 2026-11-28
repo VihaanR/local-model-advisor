@@ -1,5 +1,3 @@
-import { Q4_GB_PER_B } from './constants';
-
 const MOE_PATTERN = /(\d+)\s*x\s*(\d+(?:\.\d+)?)\s*b\b/i;
 // "NNB-ANNB" MoE naming (total-B params, then active-B params): capture the total.
 const MOE_ACTIVE_PATTERN = /(\d+(?:\.\d+)?)\s*b-a\d+(?:\.\d+)?\s*b\b/i;
@@ -34,7 +32,4 @@ export function parseParamCount(modelId: string): number | null {
 	return null;
 }
 
-/** Approximate on-disk/in-memory size at Q4 quantization: ~0.6 GB per billion params. */
-export function estimateSizeGB(paramsB: number): number {
-	return Math.round(paramsB * Q4_GB_PER_B * 10) / 10;
-}
+export { estimateSizeGB } from './quant';

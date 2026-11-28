@@ -99,7 +99,7 @@ async function buildWebviewBundle(): Promise<esbuild.BuildResult> {
 const model: ScoredModel = {
 	name: 'Meta-Llama-3.1-8B-Instruct-GGUF', modelId: 'bartowski/Meta-Llama-3.1-8B-Instruct-GGUF',
 	paramsB: 8, estimatedSizeGB: 4.8, minRamGB: 10, downloads: 2_400_000, likes: 1100,
-	hfUrl: 'https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF', tier: 'gpu', score: 3600,
+	hfUrl: 'https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF', tier: 'gpu', score: 3600, quant: 'Q5_K_M', quantVerified: true,
 	provider: 'huggingface', company: 'Meta', family: 'Meta-Llama-3.1',
 };
 

@@ -11,7 +11,9 @@ The recommendation engine's correctness IS the product. Every change here follow
 
 | File | Role | Tests |
 |---|---|---|
-| `src/models/estimate.ts` | name → param count → size | `estimate.test.ts` |
+| `src/models/estimate.ts` | name → param count (fallback to HF metadata) | `estimate.test.ts` |
+| `src/models/quant.ts` | quant bpw table, size estimates, tree → per-quant sizes, KV cache | `quant.test.ts` |
+| `src/models/command.ts` | `ollama run` command, quant tag only when verified | `command.test.ts` |
 | `src/models/score.ts` | hardware fit tiers + ranking | `score.test.ts` |
 | `src/models/taxonomy.ts` | HF lineage → company + family | `taxonomy.test.ts` |
 | `src/models/sort.ts` | the 9 user-facing orderings | `sort.test.ts` |
@@ -24,9 +26,12 @@ Pure logic never imports `vscode` or `systeminformation` — keep shells thin so
 
 ## Constants (change = update tests + the UI footnote in `src/webview/main.ts`)
 
-- **Size**: Q4 quantization ≈ `0.6 GB` per billion params, 1 decimal.
-- **Parsing order matters**: MoE pattern (`8x7B` → 56) BEFORE single pattern (`(\d+(?:\.\d+)?)\s*b\b`), otherwise `8x7B` reads as 7. The `\b` guard stops `8bit` matching as 8B. Unsized names return `null` and are skipped from live results.
-- **Fit tiers** (`classifyFit`): `gpu` if `size + 0.8 ≤ vramGB`; else `hybrid` if fits CPU and `vramGB ≥ 4`; else `cpu` if `size + 2 ≤ ramGB × 0.75`; else `none` (dropped).
+- **Params**: `resolveParamsB` takes the larger of HF's `gguf.total` and the name parse. Names miss ~24% of the pool; `gguf.total` can describe an auxiliary file. Larger is the conservative choice.
+- **Size**: GiB everywhere (matches RAM). Estimates are `params × bpw / 8` from the `BPW` table in `quant.ts` (Q4_K_M 4.9, Q8_0 8.5, measured from real files). The top `REFINE_COUNT` (50) HF repos get real per-quant sizes from `/api/models/<id>/tree/main?recursive=true`; a repo with no GGUF weights is dropped, a failed or unparseable lookup keeps the estimate.
+- **Parsing order matters**: MoE pattern (`8x7B` → 56) BEFORE single pattern (`(\d+(?:\.\d+)?)\s*b\b`), otherwise `8x7B` reads as 7. The `\b` guard stops `8bit` matching as 8B.
+- **KV cache**: `kvCacheGB(params, ctx)` = `54 KiB × params^0.42` per token, fitted to GQA models (Llama 3 8B 128 KiB, 70B 320 KiB). Context comes from the `localModelAdvisor.contextLength` setting; its default `0` (auto) mirrors Ollama's VRAM-based default (`ollamaDefaultContext`: 4k below 24 GiB, 32k to 48 GiB, 256k above), and every model is capped at its `gguf.context_length` (`effectiveContext`). Under auto, a row with no context metadata (bundled catalog, GPT4All) assumes `UNKNOWN_TRAINED_CONTEXT` (32k) via `assumeTrainedContext`; an explicit setting is honoured as asked.
+- **Fit tiers** (`classifyFit(size, hw, kv)`): `gpu` if `size + kv + 0.5 ≤ vramGB`; else `hybrid` if fits CPU and `vramGB ≥ 4` and not unified memory; else `cpu` if `size + kv + 1 ≤ ramGB × 0.75`; else `none` (dropped).
+- **Quant choice** (`chooseQuant`): best tier any quant reaches, then the highest quality in it, capped at Q8_0 on GPU and Q4_K_M off GPU. Below 3.5 bpw is never offered. The copy command carries `:<quant>` only when `quantVerified` (the file exists); an unverified row is sized as Q4_K_M and shown as `Q4_K_M?`, because the untagged command loads the repo's default file, usually but not always Q4_K_M. Size lookups share a `REFINE_BUDGET_MS` (4 s) deadline, so a slow tree endpoint cannot hold the scan.
 - **Score**: tier weight (gpu 3000 / hybrid 2000 / cpu 1000) + `log10(downloads+1) × 100`; top `MAX_RESULTS` (200, `src/models/constants.ts`) returned — a render-cost rail, not an editorial cut, now that the webview paginates. Tier always dominates popularity — a change that lets downloads outrank fit is a bug.
 - **Sorting** (`src/models/sort.ts`, client-side in the webview): 9 orderings (`SORT_KEYS`). Every comparator falls back to `score` descending on a tie, so the grouping sorts (`provider`/`company`/`family`) still surface the best-fit model first inside each group — this tie-break is the part most likely to be dropped on a change, so it's covered by an `it.each(SORT_KEYS)` test in `sort.test.ts`.
 - **Provider** (`ModelRecommendation.provider: 'huggingface' | 'gpt4all'`): which catalog a row came from, set once by the fetcher. Also one of the sort keys ("Source site").
