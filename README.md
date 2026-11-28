@@ -78,4 +78,7 @@ Quants below ~3.5 bits per weight (Q2 and lower) are never offered.
   from 24 GB, 256k from 48 GB, capped at each model's own maximum (32k when
   the catalog does not say).
 
+With several GPUs of one vendor, their VRAM is added up, as Ollama splits a model
+across them, with a compute buffer reserved on each card.
+
 Reported VRAM can still be wrong on some drivers. Treat tiers as guidance.

@@ -21,6 +21,7 @@ export interface RawController {
 	vramDynamic?: boolean;
 	/** MB, from nvidia-smi when available. Accurate where `vram` is not. */
 	memoryTotal?: number;
+	vendor?: string;
 }
 
 export interface RawHardware {
@@ -39,10 +40,28 @@ function dedicatedVramMB(c: RawController): number {
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
+/** Cards below this hold too little to be worth a share of the model, so they are not pooled. */
+const MIN_POOLED_VRAM_MB = 2048;
+
+/** GPU family by backend: Ollama splits a model across cards of one backend (CUDA, ROCm), not across vendors. */
+function gpuFamily(c: RawController): string {
+	const text = `${c.vendor ?? ''} ${c.model}`;
+	if (/nvidia|geforce|quadro|tesla/i.test(text)) { return 'nvidia'; }
+	if (/amd|radeon|advanced micro/i.test(text)) { return 'amd'; }
+	if (/intel/i.test(text)) { return 'intel'; }
+	return c.model.toLowerCase();
+}
+
+/** `2× RTX 3090` for identical cards, otherwise the names joined with `+`. */
+function poolName(cards: RawController[]): string {
+	const names = cards.map((c) => c.model);
+	return names.every((n) => n === names[0]) ? `${names.length}× ${names[0]}` : names.join(' + ');
+}
+
 export function deriveHardware(raw: RawHardware): HardwareInfo {
 	const ramGB = round1(raw.mem.total / GB);
 	const real = raw.graphics.controllers.filter((c) => c.model && !VIRTUAL_GPU.test(c.model));
-	// Highest dedicated VRAM wins; with none anywhere, keep the first real adapter so the UI can
+	// Highest dedicated VRAM anchors the pool below; with none anywhere, keep the first real adapter so the UI can
 	// still name the integrated GPU.
 	const best = real.reduce<RawController | null>(
 		(top, c) => (!top || dedicatedVramMB(c) > dedicatedVramMB(top) ? c : top),
@@ -64,13 +83,20 @@ export function deriveHardware(raw: RawHardware): HardwareInfo {
 		};
 	}
 
+	// Ollama splits a model across every card of the same backend, so their VRAM adds up. Each card
+	// still needs its own compute buffer, which `gpuCount` lets the scorer charge per card.
+	const pool = best
+		? real.filter((c) => c === best || (dedicatedVramMB(c) >= MIN_POOLED_VRAM_MB && gpuFamily(c) === gpuFamily(best)))
+		: [];
+	const vramMB = pool.reduce((sum, c) => sum + dedicatedVramMB(c), 0);
 	return {
 		cpuModel,
 		physicalCores: raw.cpu.physicalCores,
 		ramGB,
-		gpuModel: best?.model ?? null,
-		vramGB: best ? round1(dedicatedVramMB(best) / 1024) : 0,
+		gpuModel: pool.length > 1 ? poolName(pool) : (best?.model ?? null),
+		vramGB: round1(vramMB / 1024),
 		unifiedMemory: false,
+		...(pool.length > 1 ? { gpuCount: pool.length } : {}),
 	};
 }
 
@@ -85,6 +111,7 @@ export async function scanHardware(): Promise<HardwareInfo> {
 				vram: c.vram,
 				vramDynamic: c.vramDynamic,
 				memoryTotal: c.memoryTotal,
+				vendor: c.vendor,
 			})),
 		},
 	});

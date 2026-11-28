@@ -24,7 +24,8 @@ const MIN_HYBRID_FRACTION = 0.25;
  */
 export function gpuFraction(sizeGB: number, hw: HardwareInfo, kvGB = 0): number {
 	const total = sizeGB + kvGB;
-	const room = hw.vramGB - GPU_BUFFER_GB;
+	// Each card in a multi-GPU split keeps its own compute buffer.
+	const room = hw.vramGB - GPU_BUFFER_GB * Math.max(1, hw.gpuCount ?? 1);
 	if (hw.vramGB <= 0 || room <= 0 || total <= 0) {
 		return 0;
 	}

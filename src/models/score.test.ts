@@ -135,6 +135,11 @@ describe('gpuFraction', () => {
 		expect(gpuFraction(4, rig(16, 8))).toBe(1);
 		expect(gpuFraction(4, rig(16, 0))).toBe(0);
 	});
+	it('charges a compute buffer per card on a multi-GPU split', () => {
+		// 2 × 12 GB: 24 - 2 × 0.5 = 23 GB of room, so a 23.5 GB model no longer fits fully.
+		expect(gpuFraction(23.5, { ...rig(64, 24), gpuCount: 2 })).toBeLessThan(1);
+		expect(gpuFraction(23.5, rig(64, 24))).toBe(1);
+	});
 	it('is the share of weights and cache that fit in VRAM after compute buffers', () => {
 		expect(gpuFraction(10, rig(16, 8))).toBeCloseTo(0.75, 5);
 	});

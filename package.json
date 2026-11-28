@@ -2,7 +2,7 @@
   "name": "local-model-advisor",
   "displayName": "Local Model Advisor",
   "description": "Scan your CPU, RAM and GPU — get ranked local AI models (GGUF) that actually fit your machine, with one-click Ollama run commands.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "vihaan-raut",
   "license": "MIT",
   "icon": "media/icon.png",
