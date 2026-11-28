@@ -161,6 +161,12 @@ body::after {
 	padding: 4px 9px; cursor: pointer; transition: all 0.15s ease;
 }
 .copy-btn:hover { background: rgba(0, 240, 255, 0.12); box-shadow: 0 0 12px rgba(0, 240, 255, 0.4); }
+/* Already pulled into the local Ollama. Neutral, not a tier colour: tier colours stay semantic. */
+.installed-tag {
+	display: inline-block; margin-left: 8px; vertical-align: 1px;
+	font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase;
+	color: var(--text-bright); border: 1px solid var(--line); padding: 1px 6px;
+}
 
 /* ── Pager ──────────────────────────────────────── */
 .list-meta { color: var(--text-dim); font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase; margin-top: 14px; }

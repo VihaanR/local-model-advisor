@@ -1,6 +1,7 @@
 import catalog from './catalog.json';
 import {
-	REFINE_BUDGET_MS, REFINE_CONCURRENCY, REFINE_COUNT, TIMEOUT_MS, UNKNOWN_TRAINED_CONTEXT, ollamaDefaultContext,
+	CACHE_FRESH_MS, CACHE_MAX_AGE_MS, REFINE_BUDGET_MS, REFINE_CONCURRENCY, REFINE_COUNT, TIMEOUT_MS,
+	UNKNOWN_TRAINED_CONTEXT, ollamaDefaultContext,
 } from './constants';
 import { dedupeByName } from './dedupe';
 import { HttpError, classifyFetchError } from './errors';
@@ -220,14 +221,49 @@ export function assumeTrainedContext(pool: ModelRecommendation[]): ModelRecommen
 		: { ...m, maxContextTokens: UNKNOWN_TRAINED_CONTEXT }));
 }
 
+export interface CachedPool {
+	savedAt: number;
+	pool: ModelRecommendation[];
+}
+
+/** Where the last live pool is kept between scans. The extension backs it with `globalState`. */
+export interface PoolCache {
+	read(): CachedPool | undefined;
+	write(pool: ModelRecommendation[]): void | PromiseLike<void>;
+}
+
+/** A cache entry is persisted data from an older build: shape-check it like the bundled catalog. */
+function readCache(cache: PoolCache | undefined): CachedPool | undefined {
+	const entry = cache?.read();
+	if (!entry || typeof entry.savedAt !== 'number' || !Array.isArray(entry.pool) || entry.pool.length === 0) {
+		return undefined;
+	}
+	return entry.pool.every(isModelRecommendation) ? entry : undefined;
+}
+
+export interface Recommendations {
+	models: ScoredModel[];
+	source: CatalogSource;
+	reason?: FetchFailureReason;
+	cachedAt?: number;
+	/** The context the sizes assume, after resolving "auto". */
+	contextTokens: number;
+}
+
 export async function getRecommendations(
 	hw: HardwareInfo,
-	opts: { token?: string; contextTokens?: number } = {}
-): Promise<{ models: ScoredModel[]; source: CatalogSource; reason?: FetchFailureReason; contextTokens: number }> {
+	opts: { token?: string; contextTokens?: number; cache?: PoolCache } = {}
+): Promise<Recommendations> {
 	// No explicit context (or the "auto" setting): size for what `ollama run` will allocate here.
 	const auto = !(opts.contextTokens && opts.contextTokens > 0);
 	const contextTokens = auto ? ollamaDefaultContext(hw.vramGB) : opts.contextTokens!;
 	const prep = auto ? assumeTrainedContext : (pool: ModelRecommendation[]) => pool;
+	const cached = readCache(opts.cache);
+	const age = cached ? Date.now() - cached.savedAt : Infinity;
+	if (cached && age < CACHE_FRESH_MS) {
+		return { models: scoreModels(prep(cached.pool), hw, contextTokens), source: 'live', contextTokens };
+	}
+
 	const [hfResult, gpt4AllResult] = await Promise.allSettled([
 		fetchLiveModels({ token: opts.token }),
 		fetchGpt4AllModels(),
@@ -240,17 +276,26 @@ export async function getRecommendations(
 
 	if (live.length > 0) {
 		const refined = await refineTopModels(dedupeByName(live), hw, contextTokens, opts.token, prep);
+		try {
+			// Cache the pool as fetched; the auto-context assumption is applied fresh at each scoring.
+			await opts.cache?.write(refined);
+		} catch {
+			// A cache that cannot be written only costs the next scan its speed-up.
+		}
 		return { models: scoreModels(prep(refined), hw, contextTokens), source: 'live', contextTokens };
 	}
 
-	const fallback = scoreModels(prep(loadFallbackCatalog()), hw, contextTokens);
 	// Both sources answering successfully with nothing usable is an upstream/index problem —
 	// reporting it as a network failure would blame the user's connection for someone else's bug.
 	const bothAnswered = hfResult.status === 'fulfilled' && gpt4AllResult.status === 'fulfilled';
-	if (bothAnswered) {
-		return { models: fallback, source: 'fallback', reason: 'empty', contextTokens };
-	}
+	const primaryError = hfResult.status === 'rejected' ? hfResult.reason : (gpt4AllResult as PromiseRejectedResult | undefined)?.reason;
+	const reason: FetchFailureReason = bothAnswered ? 'empty' : classifyFetchError(primaryError);
 
-	const primaryError = hfResult.status === 'rejected' ? hfResult.reason : (gpt4AllResult as PromiseRejectedResult).reason;
-	return { models: fallback, source: 'fallback', reason: classifyFetchError(primaryError), contextTokens };
+	// The last pool this machine fetched beats a bundled list frozen at release time.
+	if (cached && age < CACHE_MAX_AGE_MS) {
+		return {
+			models: scoreModels(prep(cached.pool), hw, contextTokens), source: 'cached', reason, cachedAt: cached.savedAt, contextTokens,
+		};
+	}
+	return { models: scoreModels(prep(loadFallbackCatalog()), hw, contextTokens), source: 'fallback', reason, contextTokens };
 }

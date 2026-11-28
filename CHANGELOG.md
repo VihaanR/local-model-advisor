@@ -22,6 +22,12 @@
 - **Changed: HYBRID shows how much runs on the GPU** (`HYBRID 62%`), and needs
   at least 25% on the GPU. A model that fits VRAM and RAM combined, but not RAM
   alone, is now offered instead of dropped.
+- **Added: run in terminal.** Each row has a **▶ pull & run** button that runs
+  its `ollama run` command in an integrated terminal. If Ollama is running,
+  models it already has are marked **installed** (checked on `127.0.0.1` only).
+- **Added: catalog cache.** The live model list is kept for 6 hours, so
+  rescans skip the network. When offline, the last fetched list (up to 30 days
+  old) is shown, dated, instead of the bundled catalog.
 - **Release:** the Publish workflow now refuses an already-tagged version and
   tags `vX.Y.Z` after a successful publish.
 - **Fixed:** NVIDIA cards on Windows that WMI reports as 4 GB now use the

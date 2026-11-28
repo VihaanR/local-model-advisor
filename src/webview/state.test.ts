@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { PAGE_SIZE } from '../models/constants';
-import { applyUiAction, reduce, initialState, fallbackBannerText } from './state';
+import { applyUiAction, reduce, initialState, fallbackBannerText, sourceBannerText } from './state';
 import type { ExtensionToWebview, HardwareInfo, ScoredModel } from '../models/types';
 
 const hw: HardwareInfo = { cpuModel: 'x', physicalCores: 8, ramGB: 16, gpuModel: null, vramGB: 0, unifiedMemory: false };
@@ -128,5 +128,19 @@ describe('fallbackBannerText', () => {
 		expect(fallbackBannerText('network')).toMatch(/unreachable/i);
 		expect(fallbackBannerText('empty')).toMatch(/no usable entries/i);
 		expect(fallbackBannerText(undefined)).toMatch(/unreachable/i);
+	});
+});
+
+describe('sourceBannerText', () => {
+	it('shows nothing for live results', () => {
+		expect(sourceBannerText('live')).toBeNull();
+	});
+	it('names the date of a cached pool instead of claiming the bundled catalog', () => {
+		const text = sourceBannerText('cached', 'network', Date.UTC(2026, 10, 25, 12));
+		expect(text).toMatch(/showing the list from/i);
+		expect(text).not.toMatch(/bundled/i);
+	});
+	it('keeps the reason-specific text for the bundled fallback', () => {
+		expect(sourceBannerText('fallback', 'rate-limit')).toBe(fallbackBannerText('rate-limit'));
 	});
 });

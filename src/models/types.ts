@@ -44,9 +44,12 @@ export interface ScoredModel extends ModelRecommendation {
 	quantVerified: boolean;
 	/** Share of the model (weights + KV cache) that fits on the GPU, 0 to 100. */
 	gpuPercent: number;
+	/** Already pulled into the local Ollama, when Ollama is running. */
+	installed?: boolean;
 }
 
-export type CatalogSource = 'live' | 'fallback';
+/** `cached` = live sources failed, so this is the last pool fetched successfully (see `cachedAt`). */
+export type CatalogSource = 'live' | 'cached' | 'fallback';
 
 /** `empty` means every live source answered successfully but yielded no usable model — an
  *  upstream/index problem, distinct from a transport failure and from weak hardware. */
@@ -55,7 +58,12 @@ export type FetchFailureReason = 'network' | 'auth' | 'rate-limit' | 'server' | 
 export type ExtensionToWebview =
 	| { type: 'scanning' }
 	| { type: 'hardware'; hardware: HardwareInfo }
-	| { type: 'models'; models: ScoredModel[]; source: CatalogSource; reason?: FetchFailureReason; contextTokens?: number }
+	| {
+		type: 'models'; models: ScoredModel[]; source: CatalogSource; reason?: FetchFailureReason;
+		contextTokens?: number;
+		/** Epoch ms the cached pool was fetched, when `source` is `cached`. */
+		cachedAt?: number;
+	}
 	| { type: 'error'; message: string };
 
 export type WebviewToExtension =
@@ -64,4 +72,6 @@ export type WebviewToExtension =
 	| { type: 'ready' }
 	| { type: 'scan' }
 	| { type: 'openExternal'; url: string }
-	| { type: 'copy'; text: string };
+	| { type: 'copy'; text: string }
+	/** Run a validated `ollama run` command in an integrated terminal. */
+	| { type: 'runInTerminal'; text: string };

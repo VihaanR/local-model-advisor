@@ -370,3 +370,62 @@ describe('getRecommendations', () => {
 		expect(models[0]).toMatchObject({ modelId: 'a/Tight-8B-GGUF', quant: 'Q3_K_S', quantVerified: true, tier: 'gpu' });
 	});
 });
+
+describe('getRecommendations with a pool cache', () => {
+	const HOUR = 3_600_000;
+	const row = (id: string) => ({
+		name: id, modelId: `a/${id}`, paramsB: 8, estimatedSizeGB: 4.6, minRamGB: 9, downloads: 1, likes: 0,
+		hfUrl: `https://huggingface.co/a/${id}`, provider: 'huggingface' as const, company: 'A', family: 'A',
+	});
+	const memoryCache = (saved?: { savedAt: number; pool: ReturnType<typeof row>[] }) => {
+		let entry = saved;
+		return { read: () => entry, write: (pool: ReturnType<typeof row>[]) => { entry = { savedAt: Date.now(), pool }; }, peek: () => entry };
+	};
+
+	it('serves a fresh cache without touching the network', async () => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal('fetch', fetchMock);
+		const cache = memoryCache({ savedAt: Date.now() - HOUR, pool: [row('Cached-8B')] });
+		const { models, source } = await getRecommendations(hw, { cache });
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(source).toBe('live');
+		expect(models[0].modelId).toBe('a/Cached-8B');
+	});
+
+	it('refetches a stale cache and stores the new pool', async () => {
+		vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+			if (url.includes('gpt4all.io')) { return { ok: true, json: async () => [] }; }
+			if (url.includes('/tree/main')) { return { ok: true, json: async () => [{ path: 'New-8B-Q4_K_M.gguf', size: 4.9e9 }] }; }
+			return { ok: true, json: async () => [{ id: 'a/New-8B-GGUF', downloads: 10 }] };
+		}));
+		const cache = memoryCache({ savedAt: Date.now() - 7 * HOUR, pool: [row('Old-8B')] });
+		const { models, source } = await getRecommendations(hw, { cache });
+		expect(source).toBe('live');
+		expect(models[0].modelId).toBe('a/New-8B-GGUF');
+		expect(cache.peek()?.pool[0].modelId).toBe('a/New-8B-GGUF');
+	});
+
+	it('when offline, prefers the last fetched pool over the bundled catalog, and says how old it is', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+		const savedAt = Date.now() - 3 * 24 * HOUR;
+		const { models, source, reason, cachedAt } = await getRecommendations(hw, { cache: memoryCache({ savedAt, pool: [row('Saved-8B')] }) });
+		expect(source).toBe('cached');
+		expect(reason).toBe('network');
+		expect(cachedAt).toBe(savedAt);
+		expect(models[0].modelId).toBe('a/Saved-8B');
+	});
+
+	it('ignores a cache older than 30 days when offline', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+		const cache = memoryCache({ savedAt: Date.now() - 31 * 24 * HOUR, pool: [row('Ancient-8B')] });
+		const { source } = await getRecommendations(hw, { cache });
+		expect(source).toBe('fallback');
+	});
+
+	it('treats a corrupted cache entry as absent', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+		const cache = { read: () => ({ savedAt: Date.now(), pool: [{ junk: true }] }) as never, write: () => {} };
+		const { source } = await getRecommendations(hw, { cache });
+		expect(source).toBe('fallback');
+	});
+});
